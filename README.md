@@ -16,12 +16,20 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 ## Installation
 - `custom_components/dhl_tracking/` nach `/config/custom_components/` kopieren (z. B. per SMB), HA neu starten
 - HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
-- Config Flow: DHL-API-Key, optional IMAP-Zugang (Host/Port/User/Pass/Postfach) + Pfad zur Tracking-Datei
+- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach) + Pfad zur Tracking-Datei
+
+## Bestehenden Eintrag ändern
+- HA: Einstellungen → Geräte & Dienste → **DHL Tracking** → **Konfigurieren**
+- Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
+- API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten
+- IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren
+- Nach dem Speichern lädt HA die Integration automatisch neu und erstellt die Entitäten
 
 ## Datenfluss (alles in der Integration)
 ```
+Manuelle Nummern ───────────────────────────────┐
 DHL-Mail → IMAP-Postfach → mailscan (alle 15 min, in HA) → /config/dhl_tracking_numbers.json
-   → Coordinator liest Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
+   → Coordinator liest Konfiguration + Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
 ```
 
 `tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).

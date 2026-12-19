@@ -10,6 +10,7 @@ from .const import (
     LOGGER,
     CONF_API_KEY,
     CONF_TRACKING_FILE,
+    CONF_TRACKING_NUMBERS,
     DEFAULT_TRACKING_FILE,
     CONF_IMAP_HOST,
     CONF_ALLOWED_SENDERS,
@@ -28,7 +29,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up DHL Tracking from a config entry (nur API-Key, kein OAuth)."""
+    """Set up DHL Tracking from a config entry."""
     session = async_get_clientsession(hass)
     api = DHLTrackingApi(entry.data[CONF_API_KEY], session)
     imap_cfg = {k: entry.data[k] for k in IMAP_CONF_KEYS if entry.data.get(k)}
@@ -43,6 +44,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass,
         api,
         entry.data.get(CONF_TRACKING_FILE, DEFAULT_TRACKING_FILE),
+        tracking_numbers=entry.data.get(CONF_TRACKING_NUMBERS, []),
         imap_cfg=imap_cfg,
         allowed_senders=allowed,
     )
