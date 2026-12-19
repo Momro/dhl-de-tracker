@@ -19,7 +19,7 @@ from .mailscan import fetch_new_numbers, merge_into_json
 
 
 class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
-    """Pollt die Unified Tracking API für alle Nummern aus der Tracking-Datei.
+    """Pollt die Unified Tracking API für manuelle Nummern und die Tracking-Datei.
 
     Optional (IMAP konfiguriert): scannt vorher alle 15 Min das DHL-Postfach
     und mergedt neue Sendungsnummern in die Tracking-Datei (mailscan, im Executor).
@@ -30,6 +30,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         hass: HomeAssistant,
         api: DHLTrackingApi,
         tracking_file: str,
+        tracking_numbers: Optional[List[str]] = None,
         imap_cfg: Optional[Dict[str, Any]] = None,
         allowed_senders: Optional[List[str]] = None,
     ):
@@ -42,6 +43,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         )
         self.api = api
         self.tracking_file = tracking_file
+        self._tracking_numbers = tracking_numbers or []
         self._imap_cfg = imap_cfg
         self._allowed_senders = allowed_senders
         self._last_mail_scan: Optional[datetime] = None
@@ -68,16 +70,17 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             LOGGER.warning("Mailbox-Scan (IMAP) fehlgeschlagen: %s", err)
 
     def _read_tracking_numbers(self) -> List[str]:
+        numbers = list(self._tracking_numbers)
         try:
             with open(self.tracking_file, encoding="utf-8") as f:
                 data = json.load(f)
-            return list(data.get("shipments", {}).keys())
+            numbers.extend(data.get("shipments", {}).keys())
         except FileNotFoundError:
-            LOGGER.warning("Tracking-Datei nicht gefunden: %s", self.tracking_file)
-            return []
+            if not numbers:
+                LOGGER.warning("Tracking-Datei nicht gefunden: %s", self.tracking_file)
         except Exception as err:
             LOGGER.error("Tracking-Datei %s nicht lesbar: %s", self.tracking_file, err)
-            return []
+        return list(dict.fromkeys(numbers))
 
     @staticmethod
     def _status_code(shipment: Dict[str, Any]) -> str:

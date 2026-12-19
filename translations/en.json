@@ -7,6 +7,7 @@
         "data": {
           "api_key": "DHL API key (Consumer Key)",
           "tracking_file": "Path to tracking file",
+          "tracking_numbers": "Tracking numbers (comma-separated, optional)",
           "imap_host": "IMAP host (optional, e.g. imap.gmail.com)",
           "imap_port": "IMAP port",
           "imap_user": "IMAP user",
@@ -17,10 +18,34 @@
       }
     },
     "error": {
+      "api_key_required": "Enter a DHL API key.",
       "imap_incomplete": "IMAP host requires user and password."
     },
     "abort": {
       "already_configured": "Already configured"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure DHL Tracking",
+        "description": "Change the settings of the existing entry. Leave the API key and IMAP password blank to keep their stored values. Clear the IMAP host to disable the mailbox scan. The integration reloads after saving.",
+        "data": {
+          "api_key": "New DHL API key (blank = unchanged)",
+          "tracking_file": "Path to tracking file",
+          "tracking_numbers": "Tracking numbers (comma-separated)",
+          "imap_host": "IMAP host (blank = disable mailbox scan)",
+          "imap_port": "IMAP port",
+          "imap_user": "IMAP user",
+          "imap_pass": "New IMAP password (blank = unchanged)",
+          "imap_mailbox": "IMAP mailbox",
+          "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
+        }
+      }
+    },
+    "error": {
+      "api_key_required": "Enter a DHL API key.",
+      "imap_incomplete": "IMAP host requires user and password."
     }
   }
 }

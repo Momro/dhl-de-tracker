@@ -10,6 +10,7 @@ TRACK_API_URL = "https://api-eu.dhl.com/track/shipments"
 
 CONF_API_KEY = "api_key"
 CONF_TRACKING_FILE = "tracking_file"
+CONF_TRACKING_NUMBERS = "tracking_numbers"
 DEFAULT_TRACKING_FILE = "/config/dhl_tracking_numbers.json"
 
 # IMAP-Postfach-Scan (Sendungsnummern aus DHL-Mails), optional — alles in der Integration
