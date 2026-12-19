@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.env
+.env.*
+keys/
+*.log
+.DS_Store
+tracking_numbers.json

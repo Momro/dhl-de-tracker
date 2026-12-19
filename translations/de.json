@@ -1,0 +1,26 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "DHL Tracking (Unified API + Mailbox-Scan)",
+        "description": "**DHL-API-Key:** DHL Developer Portal → App mit „Shipment Tracking - Unified“ → Consumer Key.\n\n**IMAP (optional):** Postfach, in das DHL-Benachrichtigungen weitergeleitet werden. Nur Mails erlaubter Absender werden ausgewertet (Default: @dhl.de). Die Integration pollt es alle 15 Min selbst und sammelt Sendungsnummern automatisch — kein externer Cron nötig. Sendungsnummern landen in der Tracking-Datei (Default `/config/dhl_tracking_numbers.json`).",
+        "data": {
+          "api_key": "DHL-API-Key (Consumer Key)",
+          "tracking_file": "Pfad zur Tracking-Datei",
+          "imap_host": "IMAP-Host (optional, z. B. imap.gmail.com)",
+          "imap_port": "IMAP-Port",
+          "imap_user": "IMAP-Benutzer",
+          "imap_pass": "IMAP-Passwort (App-Passwort)",
+          "imap_mailbox": "IMAP-Postfach",
+          "allowed_senders": "Erlaubte Absender (Komma-getrennt; @dhl.de = ganze Domain)"
+        }
+      }
+    },
+    "error": {
+      "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein."
+    },
+    "abort": {
+      "already_configured": "Bereits konfiguriert"
+    }
+  }
+}

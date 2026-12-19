@@ -1,0 +1,43 @@
+# DHL Tracking (Home Assistant Custom Integration)
+
+Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über die offizielle
+**DHL Shipment Tracking - Unified API** (`https://api-eu.dhl.com/track/shipments`, Auth nur per
+`DHL-API-Key`-Header). Deckt DHL Paket DE (`service: parcel-de`) und DHL Express ab.
+
+## Voraussetzungen
+- DHL Developer Portal (developer.dhl.com) → App mit API **„Shipment Tracking - Unified“** anlegen
+  → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
+- Optional: dediziertes IMAP-Postfach, in das DHL-Benachrichtigungen weitergeleitet werden
+  (Gmail: App-Passwort). Die Integration pollt es **selbst alle 15 Min** (`mailscan.py`,
+  im Executor-Thread) und sammelt Sendungsnummern automatisch — kein externer Cron nötig.
+- **Absender-Allowlist** (Default `@dhl.de`): nur Mails erlaubter Absender werden ausgewertet —
+  `noreply@dhl.de` = exakte Adresse, `@dhl.de` = ganze Domain (Anti-Spoofing-getestet)
+
+## Installation
+- `custom_components/dhl_tracking/` nach `/config/custom_components/` kopieren (z. B. per SMB), HA neu starten
+- HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
+- Config Flow: DHL-API-Key, optional IMAP-Zugang (Host/Port/User/Pass/Postfach) + Pfad zur Tracking-Datei
+
+## Datenfluss (alles in der Integration)
+```
+DHL-Mail → IMAP-Postfach → mailscan (alle 15 min, in HA) → /config/dhl_tracking_numbers.json
+   → Coordinator liest Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
+```
+
+`tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
+
+## Entities (pro Sendungsnummer)
+- Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
+- Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
+- Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung (dann 5-Minuten-Polling, sonst 60 Min)
+- Button `Paket löschen <nr>`
+
+Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
+
+## Hinweise
+- Keine Secrets ins Repo committen — API-Keys liegen lokal in `/vibe/keys/`
+- Die Unified API macht Fuzzy-Matching bei unbekannten Nummern; die Integration akzeptiert
+  nur exakte `id`/`pieceIds`-Treffer (Datenschutz)
+- Live-Test: `DHL_API_KEY=<consumer key> python3 dev/test_tracking_unified.py`
+- Die alte OAuth/Inbox-Variante (Config-Flow v1) ist abgelöst; bestehende Entries migrieren
+  automatisch (`async_migrate_entry`)

@@ -1,0 +1,9 @@
+# Vorlage fuer /vibe/keys/mail-imap.txt  (chmod 600!)
+# Das Postfach, in das der Mail-Filter die DHL-Mails weiterleitet.
+# Bei Gmail: IMAP aktivieren + App-Passwort (16 Zeichen) verwenden, nicht das Konto-Passwort.
+IMAP_HOST=imap.gmail.com
+IMAP_PORT=993
+MAIL_USER=dhl-postfach@example.com
+MAIL_PASS=<app-passwort>
+MAILBOX=INBOX
+OUT_FILE=/vibe/dhl/tracking_numbers.json
