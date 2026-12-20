@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DHL Tracking (Unified API + mailbox scan)",
-        "description": "**DHL API key:** DHL Developer Portal → app with \"Shipment Tracking - Unified\" → Consumer Key.\n\n**IMAP (optional):** mailbox that receives DHL notifications. Only mails from the allowed senders are evaluated (default: @dhl.de). The integration polls it at a configurable interval (1, 5, 15, 30 or 60 min) itself and collects tracking numbers automatically — no external cron needed. Numbers are stored in the tracking file (default `/config/dhl_tracking_numbers.json`).",
+        "description": "**DHL API key:** DHL Developer Portal → app with \"Shipment Tracking - Unified\" → Consumer Key.\n\n**IMAP (optional):** mailbox that receives DHL notifications. Only mails from the allowed senders are evaluated (default: @dhl.de). The integration polls it at a freely configurable interval in whole minutes itself and collects tracking numbers automatically — no external cron needed. Numbers are stored in the tracking file (default `/config/dhl_tracking_numbers.json`).",
         "data": {
           "api_key": "DHL API key (Consumer Key)",
           "tracking_file": "Path to tracking file",
@@ -13,7 +13,7 @@
           "imap_user": "IMAP user",
           "imap_pass": "IMAP password (app password)",
           "imap_mailbox": "IMAP mailbox",
-          "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
+          "mail_scan_interval": "Fetch emails every (minutes)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
       }
@@ -21,7 +21,7 @@
     "error": {
       "api_key_required": "Enter a DHL API key.",
       "imap_incomplete": "IMAP host requires user and password.",
-      "invalid_mail_scan_interval": "Allowed intervals: 1, 5, 15, 30 or 60 minutes."
+      "invalid_mail_scan_interval": "Enter a whole number greater than 0 for the mail polling interval in minutes."
     },
     "abort": {
       "already_configured": "Already configured"
@@ -41,7 +41,7 @@
           "imap_user": "IMAP user",
           "imap_pass": "New IMAP password (blank = unchanged)",
           "imap_mailbox": "IMAP mailbox",
-          "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
+          "mail_scan_interval": "Fetch emails every (minutes)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
       }
@@ -49,7 +49,7 @@
     "error": {
       "api_key_required": "Enter a DHL API key.",
       "imap_incomplete": "IMAP host requires user and password.",
-      "invalid_mail_scan_interval": "Allowed intervals: 1, 5, 15, 30 or 60 minutes."
+      "invalid_mail_scan_interval": "Enter a whole number greater than 0 for the mail polling interval in minutes."
     }
   }
 }

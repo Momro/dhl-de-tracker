@@ -20,7 +20,6 @@ from .const import (
     DEFAULT_IMAP_PORT,
     DEFAULT_IMAP_MAILBOX,
     DEFAULT_MAIL_SCAN_INTERVAL,
-    MAIL_SCAN_INTERVAL_CHOICES,
     CONF_ALLOWED_SENDERS,
     DEFAULT_ALLOWED_SENDERS,
 )
@@ -81,7 +80,7 @@ def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
         vol.Optional(
             CONF_MAIL_SCAN_INTERVAL,
             default=existing.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL),
-        ): vol.All(vol.Coerce(int), vol.In(MAIL_SCAN_INTERVAL_CHOICES)),
+        ): vol.All(vol.Coerce(int), vol.Range(min=1)),
     })
 
 
@@ -111,7 +110,8 @@ def _data_from_input(
 def _validation_error(data: Dict[str, Any]) -> Optional[str]:
     if not data[CONF_API_KEY]:
         return "api_key_required"
-    if data.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL) not in MAIL_SCAN_INTERVAL_CHOICES:
+    interval = data.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL)
+    if isinstance(interval, bool) or not isinstance(interval, int) or interval < 1:
         return "invalid_mail_scan_interval"
     if data.get(CONF_IMAP_HOST) and not (data.get(CONF_IMAP_USER) and data.get(CONF_IMAP_PASS)):
         return "imap_incomplete"

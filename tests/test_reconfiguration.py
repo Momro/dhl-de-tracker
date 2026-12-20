@@ -107,6 +107,7 @@ voluptuous.Schema = Schema
 voluptuous.All = lambda *validators: validators
 voluptuous.Coerce = lambda type_: type_
 voluptuous.In = lambda choices: choices
+voluptuous.Range = lambda **limits: ("range", limits)
 sys.modules["voluptuous"] = voluptuous
 
 config_entries = types.ModuleType("homeassistant.config_entries")
@@ -255,15 +256,16 @@ class TrackingNumberTests(unittest.TestCase):
         self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 15)
         data = config_flow._data_from_input({
             const.CONF_API_KEY: "api-key",
-            const.CONF_MAIL_SCAN_INTERVAL: "5",
+            const.CONF_MAIL_SCAN_INTERVAL: "2",
         }, {})
-        self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 5)
+        self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 2)
         self.assertIsNone(config_flow._validation_error(data))
-        data[const.CONF_MAIL_SCAN_INTERVAL] = 2
-        self.assertEqual(
-            config_flow._validation_error(data),
-            "invalid_mail_scan_interval",
-        )
+        for invalid in (0, -1, "abc", True):
+            data[const.CONF_MAIL_SCAN_INTERVAL] = invalid
+            self.assertEqual(
+                config_flow._validation_error(data),
+                "invalid_mail_scan_interval",
+            )
 
 
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -372,6 +374,17 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(added, 1)
         fetch.assert_called_once()
         merge.assert_called_once()
+
+    async def test_successful_scan_logs_info_even_without_new_numbers(self):
+        instance = self.make_coordinator()
+        with patch.object(coordinator, "fetch_new_numbers", return_value=[]):
+            with self.assertLogs(coordinator.LOGGER, level="INFO") as logs:
+                added = await instance.async_scan_mailbox(force=True)
+        self.assertEqual(added, 0)
+        self.assertIn(
+            "E-Mails erfolgreich abgeholt: 0 Sendungsnummern gefunden, 0 neu hinzugefügt",
+            logs.output[0],
+        )
 
     async def test_regular_scan_respects_interval(self):
         instance = self.make_coordinator(interval=60)

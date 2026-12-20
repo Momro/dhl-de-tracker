@@ -94,7 +94,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
                 return 0
 
             LOGGER.info(
-                "Mailbox-Scan: %d Sendungsnummern gefunden, %d neu",
+                "E-Mails erfolgreich abgeholt: %d Sendungsnummern gefunden, %d neu hinzugefügt",
                 len(numbers),
                 added,
             )

@@ -5,6 +5,6 @@
   "codeowners": ["@Momro"],
   "config_flow": true,
   "iot_class": "cloud_polling",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "requirements": ["aiohttp>=3.8.1"]
 }

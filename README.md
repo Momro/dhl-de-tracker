@@ -9,7 +9,7 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
   → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
 - Optional: dediziertes IMAP-Postfach, in das DHL-Benachrichtigungen weitergeleitet werden
   (Gmail: App-Passwort). Die Integration pollt es **selbst im einstellbaren Intervall**
-  (1, 5, 15, 30 oder 60 Minuten; Default 15) und sammelt Sendungsnummern automatisch —
+  (frei einstellbar in ganzen Minuten; Default 15) und sammelt Sendungsnummern automatisch —
   kein externer Cron nötig.
 - **Absender-Allowlist** (Default `@dhl.de`): nur Mails erlaubter Absender werden ausgewertet —
   `noreply@dhl.de` = exakte Adresse, `@dhl.de` = ganze Domain (Anti-Spoofing-getestet)
@@ -24,7 +24,7 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 - Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
 - API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten
 - IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren
-- Mail-Polling auf 1, 5, 15, 30 oder 60 Minuten einstellen
+- Mail-Polling in ganzen Minuten einstellen (Default 15)
 - Nach dem Speichern lädt HA die Integration automatisch neu und erstellt die Entitäten
 
 ## Mails manuell prüfen
