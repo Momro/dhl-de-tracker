@@ -19,8 +19,11 @@ CONF_IMAP_PORT = "imap_port"
 CONF_IMAP_USER = "imap_user"
 CONF_IMAP_PASS = "imap_pass"
 CONF_IMAP_MAILBOX = "imap_mailbox"
+CONF_MAIL_SCAN_INTERVAL = "mail_scan_interval"
 DEFAULT_IMAP_PORT = 993
 DEFAULT_IMAP_MAILBOX = "INBOX"
+DEFAULT_MAIL_SCAN_INTERVAL = 15
+MAIL_SCAN_INTERVAL_CHOICES = (1, 5, 15, 30, 60)
 IMAP_CONF_KEYS = (CONF_IMAP_HOST, CONF_IMAP_PORT, CONF_IMAP_USER, CONF_IMAP_PASS, CONF_IMAP_MAILBOX)
 
 # Absender-Allowlist für den IMAP-Scan (Komma-getrennt; '@dhl.de' = ganze Domain)
@@ -29,6 +32,5 @@ DEFAULT_ALLOWED_SENDERS = "@dhl.de"
 
 UPDATE_INTERVAL_NORMAL = timedelta(minutes=60)
 UPDATE_INTERVAL_DELIVERY = timedelta(minutes=5)
-MAIL_SCAN_INTERVAL = timedelta(minutes=15)
 
 STATUS_DELIVERED = "delivered"  # statusCode der Unified API (lowercase)

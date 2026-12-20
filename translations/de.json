@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DHL Tracking (Unified API + Mailbox-Scan)",
-        "description": "**DHL-API-Key:** DHL Developer Portal → App mit „Shipment Tracking - Unified“ → Consumer Key.\n\n**IMAP (optional):** Postfach, in das DHL-Benachrichtigungen weitergeleitet werden. Nur Mails erlaubter Absender werden ausgewertet (Default: @dhl.de). Die Integration pollt es alle 15 Min selbst und sammelt Sendungsnummern automatisch — kein externer Cron nötig. Sendungsnummern landen in der Tracking-Datei (Default `/config/dhl_tracking_numbers.json`).",
+        "description": "**DHL-API-Key:** DHL Developer Portal → App mit „Shipment Tracking - Unified“ → Consumer Key.\n\n**IMAP (optional):** Postfach, in das DHL-Benachrichtigungen weitergeleitet werden. Nur Mails erlaubter Absender werden ausgewertet (Default: @dhl.de). Die Integration pollt es im einstellbaren Intervall (1, 5, 15, 30 oder 60 Min) selbst und sammelt Sendungsnummern automatisch — kein externer Cron nötig. Sendungsnummern landen in der Tracking-Datei (Default `/config/dhl_tracking_numbers.json`).",
         "data": {
           "api_key": "DHL-API-Key (Consumer Key)",
           "tracking_file": "Pfad zur Tracking-Datei",
@@ -13,13 +13,15 @@
           "imap_user": "IMAP-Benutzer",
           "imap_pass": "IMAP-Passwort (App-Passwort)",
           "imap_mailbox": "IMAP-Postfach",
+          "mail_scan_interval": "Mail-Polling in Minuten (1, 5, 15, 30 oder 60)",
           "allowed_senders": "Erlaubte Absender (Komma-getrennt; @dhl.de = ganze Domain)"
         }
       }
     },
     "error": {
       "api_key_required": "Bitte einen DHL-API-Key eingeben.",
-      "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein."
+      "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein.",
+      "invalid_mail_scan_interval": "Erlaubte Intervalle: 1, 5, 15, 30 oder 60 Minuten."
     },
     "abort": {
       "already_configured": "Bereits konfiguriert"
@@ -39,13 +41,15 @@
           "imap_user": "IMAP-Benutzer",
           "imap_pass": "Neues IMAP-Passwort (leer = unverändert)",
           "imap_mailbox": "IMAP-Postfach",
+          "mail_scan_interval": "Mail-Polling in Minuten (1, 5, 15, 30 oder 60)",
           "allowed_senders": "Erlaubte Absender (Komma-getrennt; @dhl.de = ganze Domain)"
         }
       }
     },
     "error": {
       "api_key_required": "Bitte einen DHL-API-Key eingeben.",
-      "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein."
+      "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein.",
+      "invalid_mail_scan_interval": "Erlaubte Intervalle: 1, 5, 15, 30 oder 60 Minuten."
     }
   }
 }

@@ -1,11 +1,14 @@
+import asyncio
 import importlib
+import importlib.util
 import json
 import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "_dhl_tracking_test"
@@ -60,17 +63,56 @@ class DataUpdateCoordinator:
         self.name = name
         self.update_interval = update_interval
         self.data = {}
+        self._listeners = []
+
+    def async_add_listener(self, listener):
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
+
+    async def async_request_refresh(self):
+        self.data = await self._async_update_data()
+        for listener in list(self._listeners):
+            listener()
+
+    async def async_refresh(self):
+        await self.async_request_refresh()
+
+    def async_set_updated_data(self, data):
+        self.data = data
+        for listener in list(self._listeners):
+            listener()
+
+
+class CoordinatorEntity:
+    def __init__(self, coordinator):
+        self.coordinator = coordinator
+
+
+class ButtonEntity:
+    pass
+
+
+class SensorEntity:
+    pass
+
+
+class BinarySensorEntity:
+    pass
 
 
 voluptuous = types.ModuleType("voluptuous")
 voluptuous.Required = Required
 voluptuous.Optional = Optional
 voluptuous.Schema = Schema
+voluptuous.All = lambda *validators: validators
+voluptuous.Coerce = lambda type_: type_
+voluptuous.In = lambda choices: choices
 sys.modules["voluptuous"] = voluptuous
 
 config_entries = types.ModuleType("homeassistant.config_entries")
 config_entries.ConfigFlow = ConfigFlow
 config_entries.OptionsFlow = OptionsFlow
+config_entries.ConfigEntry = type("ConfigEntry", (), {})
 core = types.ModuleType("homeassistant.core")
 core.callback = lambda function: function
 core.HomeAssistant = object
@@ -79,13 +121,47 @@ homeassistant.config_entries = config_entries
 helpers = types.ModuleType("homeassistant.helpers")
 update_coordinator = types.ModuleType("homeassistant.helpers.update_coordinator")
 update_coordinator.DataUpdateCoordinator = DataUpdateCoordinator
+update_coordinator.CoordinatorEntity = CoordinatorEntity
 update_coordinator.UpdateFailed = type("UpdateFailed", (Exception,), {})
+exceptions = types.ModuleType("homeassistant.exceptions")
+exceptions.HomeAssistantError = type("HomeAssistantError", (Exception,), {})
+event = types.ModuleType("homeassistant.helpers.event")
+event.async_track_time_interval = Mock()
+entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
+entity_platform.AddEntitiesCallback = object
+components = types.ModuleType("homeassistant.components")
+button_component = types.ModuleType("homeassistant.components.button")
+button_component.ButtonEntity = ButtonEntity
+sensor_component = types.ModuleType("homeassistant.components.sensor")
+sensor_component.SensorEntity = SensorEntity
+binary_sensor_component = types.ModuleType("homeassistant.components.binary_sensor")
+binary_sensor_component.BinarySensorEntity = BinarySensorEntity
+ha_const = types.ModuleType("homeassistant.const")
+ha_const.Platform = type("Platform", (), {
+    "SENSOR": "sensor",
+    "BINARY_SENSOR": "binary_sensor",
+    "BUTTON": "button",
+})
+aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
+aiohttp_client.async_get_clientsession = Mock(return_value=object())
+ha_typing = types.ModuleType("homeassistant.helpers.typing")
+ha_typing.ConfigType = dict
 sys.modules.update({
     "homeassistant": homeassistant,
     "homeassistant.config_entries": config_entries,
     "homeassistant.core": core,
+    "homeassistant.const": ha_const,
+    "homeassistant.exceptions": exceptions,
     "homeassistant.helpers": helpers,
+    "homeassistant.helpers.aiohttp_client": aiohttp_client,
+    "homeassistant.helpers.typing": ha_typing,
+    "homeassistant.helpers.event": event,
+    "homeassistant.helpers.entity_platform": entity_platform,
     "homeassistant.helpers.update_coordinator": update_coordinator,
+    "homeassistant.components": components,
+    "homeassistant.components.button": button_component,
+    "homeassistant.components.sensor": sensor_component,
+    "homeassistant.components.binary_sensor": binary_sensor_component,
 })
 
 package = types.ModuleType(PACKAGE)
@@ -103,6 +179,12 @@ mailscan.fetch_new_numbers = Mock()
 mailscan.merge_into_json = Mock()
 sys.modules[f"{PACKAGE}.mailscan"] = mailscan
 coordinator = importlib.import_module(f"{PACKAGE}.coordinator")
+entity_helpers = importlib.import_module(f"{PACKAGE}.entity_helpers")
+button = importlib.import_module(f"{PACKAGE}.button")
+setup_spec = importlib.util.spec_from_file_location(PACKAGE, ROOT / "__init__.py")
+setup = importlib.util.module_from_spec(setup_spec)
+sys.modules[PACKAGE] = setup
+setup_spec.loader.exec_module(setup)
 
 
 class TrackingNumberTests(unittest.TestCase):
@@ -168,6 +250,21 @@ class TrackingNumberTests(unittest.TestCase):
             "imap_incomplete",
         )
 
+    def test_mail_scan_interval_defaults_and_validates(self):
+        data = config_flow._data_from_input({const.CONF_API_KEY: "api-key"}, {})
+        self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 15)
+        data = config_flow._data_from_input({
+            const.CONF_API_KEY: "api-key",
+            const.CONF_MAIL_SCAN_INTERVAL: "5",
+        }, {})
+        self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 5)
+        self.assertIsNone(config_flow._validation_error(data))
+        data[const.CONF_MAIL_SCAN_INTERVAL] = 2
+        self.assertEqual(
+            config_flow._validation_error(data),
+            "invalid_mail_scan_interval",
+        )
+
 
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -198,6 +295,7 @@ class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(fields[const.CONF_API_KEY].default, UNDEFINED)
         self.assertIs(fields[const.CONF_IMAP_PASS].default, UNDEFINED)
         self.assertEqual(fields[const.CONF_TRACKING_NUMBERS].default, "123")
+        self.assertEqual(fields[const.CONF_MAIL_SCAN_INTERVAL].default, 15)
 
     async def test_save_updates_entry_and_reloads(self):
         result = await self.flow.async_step_init({
@@ -245,6 +343,195 @@ class CoordinatorTests(unittest.TestCase):
                 Path(directory) / "missing.json",
             )
             self.assertEqual(instance._read_tracking_numbers(), ["123"])
+
+
+class MailPollingTests(unittest.IsolatedAsyncioTestCase):
+    def make_coordinator(self, interval=15):
+        hass = types.SimpleNamespace()
+
+        async def run_job(func):
+            return func()
+
+        hass.async_add_executor_job = run_job
+        api = types.SimpleNamespace(async_track_all=AsyncMock(return_value={}))
+        return coordinator.DHLTrackingDataUpdateCoordinator(
+            hass,
+            api,
+            "/tmp/dhl-test-tracking.json",
+            imap_cfg={"IMAP_HOST": "imap.example.org"},
+            mail_scan_interval=interval,
+        )
+
+    async def test_force_scan_bypasses_interval(self):
+        instance = self.make_coordinator(interval=60)
+        instance._last_mail_scan = datetime.now()
+        with patch.object(coordinator, "fetch_new_numbers", return_value=["123"]) as fetch, patch.object(
+            coordinator, "merge_into_json", return_value=1
+        ) as merge:
+            added = await instance.async_scan_mailbox(force=True)
+        self.assertEqual(added, 1)
+        fetch.assert_called_once()
+        merge.assert_called_once()
+
+    async def test_regular_scan_respects_interval(self):
+        instance = self.make_coordinator(interval=60)
+        instance._last_mail_scan = datetime.now()
+        with patch.object(coordinator, "fetch_new_numbers") as fetch:
+            added = await instance.async_scan_mailbox()
+        self.assertEqual(added, 0)
+        fetch.assert_not_called()
+
+    async def test_manual_poll_refreshes_once(self):
+        instance = self.make_coordinator()
+        instance.async_refresh = AsyncMock()
+        with patch.object(coordinator, "fetch_new_numbers", return_value=[]) as fetch:
+            await instance.async_manual_poll()
+        fetch.assert_called_once()
+        instance.async_refresh.assert_awaited_once_with()
+
+    async def test_scheduled_poll_refreshes_only_for_new_numbers(self):
+        instance = self.make_coordinator()
+        instance._last_mail_scan = datetime.now()
+        instance.async_request_refresh = AsyncMock()
+        with patch.object(coordinator, "fetch_new_numbers", return_value=["123"]), patch.object(
+            coordinator, "merge_into_json", return_value=1
+        ):
+            await instance.async_scheduled_mail_poll()
+        instance.async_request_refresh.assert_awaited_once_with()
+
+    async def test_scheduled_poll_without_new_numbers_does_not_refresh(self):
+        instance = self.make_coordinator()
+        instance.async_request_refresh = AsyncMock()
+        with patch.object(coordinator, "fetch_new_numbers", return_value=[]):
+            await instance.async_scheduled_mail_poll()
+        instance.async_request_refresh.assert_not_awaited()
+
+    async def test_manual_scan_error_is_visible(self):
+        instance = self.make_coordinator()
+        with patch.object(coordinator, "fetch_new_numbers", side_effect=OSError("offline")):
+            with self.assertRaises(exceptions.HomeAssistantError):
+                await instance.async_scan_mailbox(force=True)
+
+
+class MailButtonTests(unittest.IsolatedAsyncioTestCase):
+    async def test_button_press_calls_manual_poll(self):
+        instance = types.SimpleNamespace(async_manual_poll=AsyncMock())
+        entity = button.DHLMailPollButton(instance, "entry-id")
+        await entity.async_press()
+        instance.async_manual_poll.assert_awaited_once_with()
+
+    async def test_button_setup_works_with_empty_shipments(self):
+        listeners = []
+
+        def add_listener(listener):
+            listeners.append(listener)
+            return lambda: None
+
+        instance = types.SimpleNamespace(
+            imap_configured=True,
+            data={},
+            async_add_listener=add_listener,
+        )
+        entry = types.SimpleNamespace(entry_id="entry-id", async_on_unload=Mock())
+        hass = types.SimpleNamespace(data={const.DOMAIN: {"entry-id": instance}})
+        add_entities = Mock()
+        await button.async_setup_entry(hass, entry, add_entities)
+        entities = add_entities.call_args.args[0]
+        self.assertEqual(len(entities), 1)
+        self.assertIsInstance(entities[0], button.DHLMailPollButton)
+        entry.async_on_unload.assert_called_once()
+
+
+class EntityHelperTests(unittest.TestCase):
+    def test_new_shipments_add_entities_only_once(self):
+        listeners = []
+
+        def add_listener(listener):
+            listeners.append(listener)
+            return lambda: None
+
+        instance = types.SimpleNamespace(data={"123": {}}, async_add_listener=add_listener)
+        entry = types.SimpleNamespace(async_on_unload=Mock())
+        added = []
+        entity_helpers.track_shipment_entities(
+            instance,
+            entry,
+            added.extend,
+            lambda coordinator, number: [f"{number}-status", f"{number}-event"],
+        )
+        self.assertEqual(added, ["123-status", "123-event"])
+        instance.data = {"123": {}, "456": {}}
+        listeners[0]()
+        self.assertEqual(added, ["123-status", "123-event", "456-status", "456-event"])
+        listeners[0]()
+        self.assertEqual(len(added), 4)
+
+
+class SetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_setup_maps_imap_config_and_registers_timer(self):
+        created = []
+
+        class FakeCoordinator:
+            def __init__(self, hass, api, tracking_file, **kwargs):
+                self.kwargs = kwargs
+                self.data = {}
+                self.scan_calls = 0
+                self.imap_configured = kwargs["imap_cfg"] is not None
+                self.mail_scan_interval = timedelta(minutes=kwargs["mail_scan_interval"])
+                created.append(self)
+
+            async def async_scan_mailbox(self):
+                self.scan_calls += 1
+                return 0
+
+            async def async_config_entry_first_refresh(self):
+                self.data = {}
+
+            async def async_scheduled_mail_poll(self):
+                pass
+
+        entry = types.SimpleNamespace(
+            entry_id="entry-id",
+            async_on_unload=Mock(),
+            data={
+                const.CONF_API_KEY: "api-key",
+                const.CONF_TRACKING_FILE: "/config/tracking.json",
+                const.CONF_TRACKING_NUMBERS: ["123"],
+                const.CONF_ALLOWED_SENDERS: "@dhl.de",
+                const.CONF_IMAP_HOST: "imap.example.org",
+                const.CONF_IMAP_PORT: 993,
+                const.CONF_IMAP_USER: "user",
+                const.CONF_IMAP_PASS: "password",
+                const.CONF_IMAP_MAILBOX: "INBOX",
+                const.CONF_MAIL_SCAN_INTERVAL: 5,
+            },
+        )
+        hass = types.SimpleNamespace(
+            data={},
+            config_entries=types.SimpleNamespace(async_forward_entry_setups=AsyncMock()),
+        )
+        unsubscribe = Mock()
+        with patch.object(setup, "DHLTrackingDataUpdateCoordinator", FakeCoordinator), patch.object(
+            setup, "DHLTrackingApi", return_value=object()
+        ), patch.object(setup, "async_get_clientsession", return_value=object()), patch.object(
+            setup, "async_track_time_interval", return_value=unsubscribe
+        ) as track:
+            result = await setup.async_setup_entry(hass, entry)
+
+        self.assertTrue(result)
+        instance = created[0]
+        self.assertEqual(instance.scan_calls, 1)
+        self.assertEqual(instance.kwargs["mail_scan_interval"], 5)
+        self.assertEqual(instance.kwargs["imap_cfg"], {
+            "IMAP_HOST": "imap.example.org",
+            "IMAP_PORT": 993,
+            "MAIL_USER": "user",
+            "MAIL_PASS": "password",
+            "MAILBOX": "INBOX",
+        })
+        self.assertEqual(track.call_args.args[0], hass)
+        self.assertEqual(track.call_args.args[2], timedelta(minutes=5))
+        entry.async_on_unload.assert_called_once_with(unsubscribe)
 
 
 if __name__ == "__main__":

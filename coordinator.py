@@ -1,8 +1,10 @@
+import asyncio
 import json
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Dict, List, Optional
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.core import HomeAssistant
 
@@ -11,7 +13,7 @@ from .const import (
     LOGGER,
     UPDATE_INTERVAL_NORMAL,
     UPDATE_INTERVAL_DELIVERY,
-    MAIL_SCAN_INTERVAL,
+    DEFAULT_MAIL_SCAN_INTERVAL,
     STATUS_DELIVERED,
 )
 from .api import DHLTrackingApi, DHLTrackingAuthError
@@ -21,7 +23,7 @@ from .mailscan import fetch_new_numbers, merge_into_json
 class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
     """Pollt die Unified Tracking API für manuelle Nummern und die Tracking-Datei.
 
-    Optional (IMAP konfiguriert): scannt vorher alle 15 Min das DHL-Postfach
+    Optional (IMAP konfiguriert): scannt das DHL-Postfach im konfigurierten Intervall
     und mergedt neue Sendungsnummern in die Tracking-Datei (mailscan, im Executor).
     """
 
@@ -33,6 +35,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         tracking_numbers: Optional[List[str]] = None,
         imap_cfg: Optional[Dict[str, Any]] = None,
         allowed_senders: Optional[List[str]] = None,
+        mail_scan_interval: int = DEFAULT_MAIL_SCAN_INTERVAL,
     ):
         """Initialize."""
         super().__init__(
@@ -46,28 +49,68 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         self._tracking_numbers = tracking_numbers or []
         self._imap_cfg = imap_cfg
         self._allowed_senders = allowed_senders
+        self._mail_scan_interval = timedelta(minutes=mail_scan_interval)
+        self._mail_scan_lock = asyncio.Lock()
         self._last_mail_scan: Optional[datetime] = None
         self._delivered_cleanup: Dict[str, datetime] = {}
 
-    async def _async_scan_mailbox(self) -> None:
-        """IMAP-Scan im Executor (imaplib blockiert), merged in die Tracking-Datei."""
+    @property
+    def imap_configured(self) -> bool:
+        return self._imap_cfg is not None
+
+    @property
+    def mail_scan_interval(self) -> timedelta:
+        return self._mail_scan_interval
+
+    async def async_scan_mailbox(self, force: bool = False) -> int:
         if not self._imap_cfg:
-            return
-        now = datetime.now()
-        if self._last_mail_scan and now - self._last_mail_scan < MAIL_SCAN_INTERVAL:
-            return
-        self._last_mail_scan = now
-        try:
-            nums = await self.hass.async_add_executor_job(
-                partial(fetch_new_numbers, self._imap_cfg, True, self._allowed_senders)
+            if force:
+                raise HomeAssistantError("IMAP ist nicht konfiguriert.")
+            return 0
+
+        async with self._mail_scan_lock:
+            now = datetime.now()
+            if (
+                not force
+                and self._last_mail_scan
+                and now - self._last_mail_scan < self._mail_scan_interval
+            ):
+                return 0
+
+            self._last_mail_scan = now
+            try:
+                numbers = await self.hass.async_add_executor_job(
+                    partial(fetch_new_numbers, self._imap_cfg, True, self._allowed_senders)
+                ) or []
+                added = 0
+                if numbers:
+                    added = await self.hass.async_add_executor_job(
+                        partial(merge_into_json, self.tracking_file, numbers)
+                    )
+            except Exception as err:
+                LOGGER.warning("Mailbox-Scan (IMAP) fehlgeschlagen: %s", err)
+                if force:
+                    raise HomeAssistantError(f"Mailbox-Scan fehlgeschlagen: {err}") from err
+                return 0
+
+            LOGGER.info(
+                "Mailbox-Scan: %d Sendungsnummern gefunden, %d neu",
+                len(numbers),
+                added,
             )
-            if nums:
-                added = await self.hass.async_add_executor_job(
-                    partial(merge_into_json, self.tracking_file, nums)
-                )
-                LOGGER.info("Mailbox-Scan: %d Sendungsnummern gefunden, %d neu", len(nums), added)
+            return added
+
+    async def async_scheduled_mail_poll(self, _now=None) -> None:
+        try:
+            added = await self.async_scan_mailbox(force=True)
+            if added:
+                await self.async_request_refresh()
         except Exception as err:
-            LOGGER.warning("Mailbox-Scan (IMAP) fehlgeschlagen: %s", err)
+            LOGGER.warning("Geplanter Mailbox-Scan fehlgeschlagen: %s", err)
+
+    async def async_manual_poll(self) -> None:
+        await self.async_scan_mailbox(force=True)
+        await self.async_refresh()
 
     def _read_tracking_numbers(self) -> List[str]:
         numbers = list(self._tracking_numbers)
@@ -94,10 +137,9 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         return code == "out-for-delivery" or "zustellfahrzeug" in desc or "zustellung erfolgt" in desc
 
     def is_in_delivery(self, shipment_number: str) -> bool:
-        return self._in_delivery(self.data.get(shipment_number, {}))
+        return self._in_delivery((self.data or {}).get(shipment_number, {}))
 
     async def _async_update_data(self) -> Dict[str, Dict[str, Any]]:
-        await self._async_scan_mailbox()
         numbers = self._read_tracking_numbers()
         try:
             shipments = await self.api.async_track_all(numbers)
