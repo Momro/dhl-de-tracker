@@ -8,33 +8,44 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 - DHL Developer Portal (developer.dhl.com) → App mit API **„Shipment Tracking - Unified“** anlegen
   → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
 - Optional: dediziertes IMAP-Postfach, in das DHL-Benachrichtigungen weitergeleitet werden
-  (Gmail: App-Passwort). Die Integration pollt es **selbst alle 15 Min** (`mailscan.py`,
-  im Executor-Thread) und sammelt Sendungsnummern automatisch — kein externer Cron nötig.
+  (Gmail: App-Passwort). Die Integration pollt es **selbst im einstellbaren Intervall**
+  (1, 5, 15, 30 oder 60 Minuten; Default 15) und sammelt Sendungsnummern automatisch —
+  kein externer Cron nötig.
 - **Absender-Allowlist** (Default `@dhl.de`): nur Mails erlaubter Absender werden ausgewertet —
   `noreply@dhl.de` = exakte Adresse, `@dhl.de` = ganze Domain (Anti-Spoofing-getestet)
 
 ## Installation
 - `custom_components/dhl_tracking/` nach `/config/custom_components/` kopieren (z. B. per SMB), HA neu starten
 - HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
-- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach) + Pfad zur Tracking-Datei
+- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach), Mail-Intervall + Pfad zur Tracking-Datei
 
 ## Bestehenden Eintrag ändern
 - HA: Einstellungen → Geräte & Dienste → **DHL Tracking** → **Konfigurieren**
 - Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
 - API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten
 - IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren
+- Mail-Polling auf 1, 5, 15, 30 oder 60 Minuten einstellen
 - Nach dem Speichern lädt HA die Integration automatisch neu und erstellt die Entitäten
+
+## Mails manuell prüfen
+- Bei konfiguriertem IMAP erscheint der Button **„Mails jetzt prüfen“**.
+- Der Button ignoriert das Intervall einmalig, liest ungelesene Mails und aktualisiert danach die DHL-Sendungsdaten sofort.
+- Neu gefundene Sendungen erhalten ohne weiteren Reload ihre Sensoren und Buttons.
+- Fehler werden im HA-Log protokolliert; der manuelle Aufruf bricht mit einer Fehlermeldung ab.
 
 ## Datenfluss (alles in der Integration)
 ```
 Manuelle Nummern ───────────────────────────────┐
-DHL-Mail → IMAP-Postfach → mailscan (alle 15 min, in HA) → /config/dhl_tracking_numbers.json
+DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /config/dhl_tracking_numbers.json
    → Coordinator liest Konfiguration + Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
 ```
 
 `tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
 
-## Entities (pro Sendungsnummer)
+## Entities
+- Button `Mails jetzt prüfen` (integration-weit, nur mit IMAP-Konfiguration)
+
+### Pro Sendungsnummer
 - Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
 - Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
 - Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung (dann 5-Minuten-Polling, sonst 60 Min)

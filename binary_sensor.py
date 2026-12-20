@@ -4,6 +4,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .entity_helpers import track_shipment_entities
 from .sensor import DHLParcelEntity
 
 
@@ -13,11 +14,12 @@ async def async_setup_entry(
     """Set up the binary sensor platform."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
 
-    entities = []
-    for shipment_number in coordinator.data:
-        entities.append(DHLLiveTrackingSensor(coordinator, shipment_number))
-
-    async_add_entities(entities)
+    track_shipment_entities(
+        coordinator,
+        entry,
+        async_add_entities,
+        lambda coordinator, number: [DHLLiveTrackingSensor(coordinator, number)],
+    )
 
 
 class DHLLiveTrackingSensor(DHLParcelEntity, BinarySensorEntity):

@@ -1,6 +1,6 @@
 """IMAP-Scan nach DHL-Sendungsnummern — nur stdlib, läuft in HA im Executor-Thread.
 
-Wird vom DataUpdateCoordinator zyklisch aufgerufen (default alle 15 Min):
+Wird vom DataUpdateCoordinator zyklisch im konfigurierten Intervall aufgerufen (Default 15 Min):
 neue DHL-Mails im Postfach werden gelesen, Sendungsnummern extrahiert und in
 die Tracking-JSON-Datei gemerged (gleiche Datei, die auch tools/mailwatch.py nutzt).
 """

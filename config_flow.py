@@ -16,8 +16,11 @@ from .const import (
     CONF_IMAP_USER,
     CONF_IMAP_PASS,
     CONF_IMAP_MAILBOX,
+    CONF_MAIL_SCAN_INTERVAL,
     DEFAULT_IMAP_PORT,
     DEFAULT_IMAP_MAILBOX,
+    DEFAULT_MAIL_SCAN_INTERVAL,
+    MAIL_SCAN_INTERVAL_CHOICES,
     CONF_ALLOWED_SENDERS,
     DEFAULT_ALLOWED_SENDERS,
 )
@@ -33,9 +36,23 @@ def _tracking_numbers(value: Any) -> list[str]:
     ))
 
 
+def _mail_scan_interval(user_input: Dict[str, Any], existing: Dict[str, Any]) -> Any:
+    value = user_input.get(CONF_MAIL_SCAN_INTERVAL)
+    if value is None or value == "":
+        value = existing.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL)
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return value
+
+
 def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
     existing = current or {}
-    api_key_field = vol.Optional(CONF_API_KEY) if current is not None else vol.Required(CONF_API_KEY)
+    api_key_field = (
+        vol.Optional(CONF_API_KEY)
+        if current is not None
+        else vol.Required(CONF_API_KEY)
+    )
     return vol.Schema({
         api_key_field: str,
         vol.Optional(
@@ -61,6 +78,10 @@ def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
             CONF_IMAP_MAILBOX,
             default=existing.get(CONF_IMAP_MAILBOX, DEFAULT_IMAP_MAILBOX),
         ): str,
+        vol.Optional(
+            CONF_MAIL_SCAN_INTERVAL,
+            default=existing.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL),
+        ): vol.All(vol.Coerce(int), vol.In(MAIL_SCAN_INTERVAL_CHOICES)),
     })
 
 
@@ -72,6 +93,7 @@ def _data_from_input(
         CONF_API_KEY: _text(user_input.get(CONF_API_KEY)) or _text(existing.get(CONF_API_KEY)),
         CONF_TRACKING_FILE: _text(user_input.get(CONF_TRACKING_FILE)) or DEFAULT_TRACKING_FILE,
         CONF_TRACKING_NUMBERS: _tracking_numbers(user_input.get(CONF_TRACKING_NUMBERS)),
+        CONF_MAIL_SCAN_INTERVAL: _mail_scan_interval(user_input, existing),
         CONF_ALLOWED_SENDERS: _text(user_input.get(CONF_ALLOWED_SENDERS)) or DEFAULT_ALLOWED_SENDERS,
     }
     imap_host = _text(user_input.get(CONF_IMAP_HOST))
@@ -89,6 +111,8 @@ def _data_from_input(
 def _validation_error(data: Dict[str, Any]) -> Optional[str]:
     if not data[CONF_API_KEY]:
         return "api_key_required"
+    if data.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL) not in MAIL_SCAN_INTERVAL_CHOICES:
+        return "invalid_mail_scan_interval"
     if data.get(CONF_IMAP_HOST) and not (data.get(CONF_IMAP_USER) and data.get(CONF_IMAP_PASS)):
         return "imap_incomplete"
     return None

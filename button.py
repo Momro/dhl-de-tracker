@@ -4,19 +4,38 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
+from .entity_helpers import track_shipment_entities
 from .sensor import DHLParcelEntity
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
-) -> None:
-    """Set up the button platform."""
-    coordinator = hass.data[DOMAIN][entry.entry_id]
 
-    entities = []
-    for shipment_number in coordinator.data:
-        entities.append(DHLDeleteButton(coordinator, shipment_number))
-    
-    async_add_entities(entities)
+class DHLMailPollButton(ButtonEntity):
+    def __init__(self, coordinator, entry_id):
+        self.coordinator = coordinator
+        self._entry_id = entry_id
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_mail_poll"
+
+    @property
+    def name(self):
+        return "Mails jetzt prüfen"
+
+    @property
+    def icon(self):
+        return "mdi:email-sync"
+
+    @property
+    def device_info(self):
+        return {
+            "identifiers": {(DOMAIN, self._entry_id)},
+            "name": "DHL Tracking",
+            "manufacturer": "DHL",
+        }
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_manual_poll()
+
 
 class DHLDeleteButton(DHLParcelEntity, ButtonEntity):
     """Delete parcel button."""
@@ -36,3 +55,19 @@ class DHLDeleteButton(DHLParcelEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Handle the button press."""
         await self.coordinator.async_delete_parcel(self.shipment_number)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up the button platform."""
+    coordinator = hass.data[DOMAIN][entry.entry_id]
+    if coordinator.imap_configured:
+        async_add_entities([DHLMailPollButton(coordinator, entry.entry_id)])
+
+    track_shipment_entities(
+        coordinator,
+        entry,
+        async_add_entities,
+        lambda coordinator, number: [DHLDeleteButton(coordinator, number)],
+    )

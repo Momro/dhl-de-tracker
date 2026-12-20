@@ -7,6 +7,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import DHLTrackingDataUpdateCoordinator
+from .entity_helpers import track_shipment_entities
 
 
 async def async_setup_entry(
@@ -15,14 +16,15 @@ async def async_setup_entry(
     """Set up the sensor platform."""
     coordinator: DHLTrackingDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
-    entities = []
-    for shipment_number in coordinator.data:
-        entities.extend([
-            DHLStatusSensor(coordinator, shipment_number),
-            DHLLastEventSensor(coordinator, shipment_number),
-        ])
-
-    async_add_entities(entities)
+    track_shipment_entities(
+        coordinator,
+        entry,
+        async_add_entities,
+        lambda coordinator, number: [
+            DHLStatusSensor(coordinator, number),
+            DHLLastEventSensor(coordinator, number),
+        ],
+    )
 
 
 def _location_of(event: Dict[str, Any]) -> str:
@@ -41,7 +43,7 @@ class DHLParcelEntity(CoordinatorEntity):
     @property
     def parcel_data(self):
         """Return parcel data."""
-        return self.coordinator.data.get(self.shipment_number, {})
+        return (self.coordinator.data or {}).get(self.shipment_number, {})
 
     @property
     def device_info(self):
