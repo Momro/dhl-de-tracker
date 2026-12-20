@@ -4,6 +4,22 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 **DHL Shipment Tracking - Unified API** (`https://api-eu.dhl.com/track/shipments`, Auth nur per
 `DHL-API-Key`-Header). Deckt DHL Paket DE (`service: parcel-de`) und DHL Express ab.
 
+## Konzept und Datenfluss
+
+Die Integration führt zwei Quellen für Sendungsnummern zusammen und fragt deren Status zentral über die DHL-API ab:
+
+```text
+DHL-E-Mails → IMAP-Abruf → Tracking-Datei ┐
+                                          ├→ Coordinator → DHL Unified API → Sensoren & Buttons
+Manuelle Sendungsnummern ────────────────┘
+```
+
+1. **Nummernerfassung:** Manuelle Nummern kommen aus der Konfiguration. Bei aktiviertem IMAP werden DHL-E-Mails automatisch im eingestellten Minutenintervall gelesen und neue Nummern in der Tracking-Datei ergänzt.
+2. **Zusammenführen:** Der Coordinator liest sowohl die manuellen Nummern als auch die Tracking-Datei und entfernt Duplikate.
+3. **Statusanzeige:** Für jede Nummer fragt er die DHL Unified API ab und aktualisiert die Sensoren und Buttons in Home Assistant.
+
+`tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
+
 ## Voraussetzungen
 - DHL Developer Portal (developer.dhl.com) → App mit API **„Shipment Tracking - Unified“** anlegen
   → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
@@ -32,15 +48,6 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 - Der Button ignoriert das Intervall einmalig, liest ungelesene Mails und aktualisiert danach die DHL-Sendungsdaten sofort.
 - Neu gefundene Sendungen erhalten ohne weiteren Reload ihre Sensoren und Buttons.
 - Fehler werden im HA-Log protokolliert; der manuelle Aufruf bricht mit einer Fehlermeldung ab.
-
-## Datenfluss (alles in der Integration)
-```
-Manuelle Nummern ───────────────────────────────┐
-DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /config/dhl_tracking_numbers.json
-   → Coordinator liest Konfiguration + Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
-```
-
-`tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
 
 ## Entities
 - Button `Mails jetzt prüfen` (integration-weit, nur mit IMAP-Konfiguration)
