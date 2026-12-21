@@ -1,5 +1,5 @@
 from typing import Any, Dict
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -16,6 +16,11 @@ async def async_setup_entry(
     """Set up the sensor platform."""
     coordinator: DHLTrackingDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
+    entry_entities = [DHLLastApiPollSensor(coordinator, entry)]
+    if coordinator.imap_configured:
+        entry_entities.append(DHLLastMailScanSensor(coordinator, entry))
+    async_add_entities(entry_entities)
+
     track_shipment_entities(
         coordinator,
         entry,
@@ -30,6 +35,73 @@ async def async_setup_entry(
 def _location_of(event: Dict[str, Any]) -> str:
     addr = (event.get("location", {}) or {}).get("address", {}) or {}
     return addr.get("addressLocality") or ""
+
+
+class DHLEntryEntity(CoordinatorEntity):
+    """Basis für eintragsweite Status-Entitäten (Gerät des Config-Eintrags)."""
+
+    def __init__(self, coordinator, entry):
+        """Initialize."""
+        super().__init__(coordinator)
+        self._entry_id = entry.entry_id
+        self._entry_title = entry.title
+
+    @property
+    def available(self):
+        """Immer verfügbar, damit der Status auch bei fehlgeschlagenem Poll sichtbar bleibt."""
+        return True
+
+    @property
+    def device_info(self):
+        return {
+            "identifiers": {(DOMAIN, self._entry_id)},
+            "name": self._entry_title or "DHL Tracking",
+            "manufacturer": "DHL",
+        }
+
+
+class DHLLastMailScanSensor(DHLEntryEntity, SensorEntity):
+    """Zeitpunkt des letzten IMAP-Mailabrufs (UTC)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_last_mail_scan"
+
+    @property
+    def name(self):
+        return "DHL Letzter Mailabruf"
+
+    @property
+    def icon(self):
+        return "mdi:email-sync"
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_mail_scan
+
+
+class DHLLastApiPollSensor(DHLEntryEntity, SensorEntity):
+    """Zeitpunkt des letzten Pollings der DHL Tracking API (UTC)."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_last_api_poll"
+
+    @property
+    def name(self):
+        return "DHL Letzte API-Abfrage"
+
+    @property
+    def icon(self):
+        return "mdi:api"
+
+    @property
+    def native_value(self):
+        return self.coordinator.last_api_poll
 
 
 class DHLParcelEntity(CoordinatorEntity):

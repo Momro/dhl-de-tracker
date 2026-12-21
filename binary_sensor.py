@@ -5,7 +5,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .entity_helpers import track_shipment_entities
-from .sensor import DHLParcelEntity
+from .sensor import DHLEntryEntity, DHLParcelEntity
 
 
 async def async_setup_entry(
@@ -14,12 +14,61 @@ async def async_setup_entry(
     """Set up the binary sensor platform."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
 
+    entry_entities = [DHLApiPollStatusSensor(coordinator, entry)]
+    if coordinator.imap_configured:
+        entry_entities.append(DHLMailScanStatusSensor(coordinator, entry))
+    async_add_entities(entry_entities)
+
     track_shipment_entities(
         coordinator,
         entry,
         async_add_entities,
         lambda coordinator, number: [DHLLiveTrackingSensor(coordinator, number, entry.entry_id)],
     )
+
+
+class DHLMailScanStatusSensor(DHLEntryEntity, BinarySensorEntity):
+    """AN, wenn der letzte Mailabruf erfolgreich war; unbekannt vor dem ersten Scan."""
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_mail_scan_success"
+
+    @property
+    def name(self):
+        return "DHL Mailabruf erfolgreich"
+
+    @property
+    def icon(self):
+        if self.is_on is None:
+            return "mdi:email-sync"
+        return "mdi:email-check" if self.is_on else "mdi:email-alert"
+
+    @property
+    def is_on(self):
+        return self.coordinator.last_mail_scan_success
+
+
+class DHLApiPollStatusSensor(DHLEntryEntity, BinarySensorEntity):
+    """AN, wenn das letzte Polling der DHL API erfolgreich war."""
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_api_poll_success"
+
+    @property
+    def name(self):
+        return "DHL API-Abfrage erfolgreich"
+
+    @property
+    def icon(self):
+        if self.is_on is None:
+            return "mdi:api"
+        return "mdi:check-circle" if self.is_on else "mdi:alert-circle"
+
+    @property
+    def is_on(self):
+        return self.coordinator.last_api_poll_success
 
 
 class DHLLiveTrackingSensor(DHLParcelEntity, BinarySensorEntity):

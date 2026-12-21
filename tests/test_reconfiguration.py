@@ -6,7 +6,7 @@ import sys
 import tempfile
 import types
 import unittest
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
@@ -90,6 +90,10 @@ class DataUpdateCoordinator:
         for listener in list(self._listeners):
             listener()
 
+    def async_update_listeners(self):
+        for listener in list(self._listeners):
+            listener()
+
 
 class CoordinatorEntity:
     def __init__(self, coordinator):
@@ -102,6 +106,10 @@ class ButtonEntity:
 
 class SensorEntity:
     pass
+
+
+class SensorDeviceClass:
+    TIMESTAMP = "timestamp"
 
 
 class BinarySensorEntity:
@@ -142,6 +150,7 @@ button_component = types.ModuleType("homeassistant.components.button")
 button_component.ButtonEntity = ButtonEntity
 sensor_component = types.ModuleType("homeassistant.components.sensor")
 sensor_component.SensorEntity = SensorEntity
+sensor_component.SensorDeviceClass = SensorDeviceClass
 binary_sensor_component = types.ModuleType("homeassistant.components.binary_sensor")
 binary_sensor_component.BinarySensorEntity = BinarySensorEntity
 ha_const = types.ModuleType("homeassistant.const")
@@ -720,7 +729,7 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_force_scan_bypasses_interval(self):
         instance = self.make_coordinator(interval=60)
-        instance._last_mail_scan = datetime.now()
+        instance._last_mail_scan = datetime.now(timezone.utc)
         with patch.object(coordinator, "fetch_new_numbers", return_value=["123"]) as fetch, patch.object(
             coordinator, "merge_into_json", return_value=1
         ) as merge:
@@ -731,7 +740,7 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_regular_scan_respects_interval(self):
         instance = self.make_coordinator(interval=60)
-        instance._last_mail_scan = datetime.now()
+        instance._last_mail_scan = datetime.now(timezone.utc)
         with patch.object(coordinator, "fetch_new_numbers") as fetch:
             added = await instance.async_scan_mailbox()
         self.assertEqual(added, 0)
@@ -747,7 +756,7 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scheduled_poll_refreshes_only_for_new_numbers(self):
         instance = self.make_coordinator()
-        instance._last_mail_scan = datetime.now()
+        instance._last_mail_scan = datetime.now(timezone.utc)
         instance.async_request_refresh = AsyncMock()
         with patch.object(coordinator, "fetch_new_numbers", return_value=["123"]), patch.object(
             coordinator, "merge_into_json", return_value=1
@@ -929,6 +938,137 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(track.call_args.args[0], hass)
         self.assertEqual(track.call_args.args[2], timedelta(minutes=5))
         entry.async_on_unload.assert_called_once_with(unsubscribe)
+
+
+class FakeHass:
+    async def async_add_executor_job(self, func, *args):
+        return func(*args)
+
+
+class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
+    def make_coordinator(self, tmpdir, imap_cfg=None, fake_api=None):
+        return coordinator.DHLTrackingDataUpdateCoordinator(
+            FakeHass(),
+            fake_api or types.SimpleNamespace(async_track_all=AsyncMock(return_value={})),
+            str(Path(tmpdir) / "tracking.json"),
+            tracking_numbers=[],
+            imap_cfg=imap_cfg,
+            allowed_senders=["@dhl.de"],
+        )
+
+    async def test_api_poll_success_is_tracked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(tmpdir)
+            self.assertIsNone(coord.last_api_poll)
+            self.assertIsNone(coord.last_api_poll_success)
+            await coord._async_update_data()
+            self.assertIsNotNone(coord.last_api_poll)
+            self.assertIsNotNone(coord.last_api_poll.tzinfo)
+            self.assertTrue(coord.last_api_poll_success)
+
+    async def test_api_poll_failure_is_tracked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(side_effect=Exception("boom"))
+            )
+            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            with self.assertRaises(update_coordinator.UpdateFailed):
+                await coord._async_update_data()
+            self.assertIsNotNone(coord.last_api_poll)
+            self.assertFalse(coord.last_api_poll_success)
+
+    async def test_api_auth_failure_is_tracked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(side_effect=api.DHLTrackingAuthError("401"))
+            )
+            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            with self.assertRaises(update_coordinator.UpdateFailed):
+                await coord._async_update_data()
+            self.assertFalse(coord.last_api_poll_success)
+
+    async def test_mail_scan_success_is_tracked_and_notifies_listeners(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(tmpdir, imap_cfg={"IMAP_HOST": "x"})
+            notified = []
+            coord.async_add_listener(lambda: notified.append(True))
+            with patch.object(coordinator, "fetch_new_numbers", return_value=["123"]), patch.object(
+                coordinator, "merge_into_json", return_value=1
+            ):
+                added = await coord.async_scan_mailbox(force=True)
+            self.assertEqual(added, 1)
+            self.assertTrue(coord.last_mail_scan_success)
+            self.assertIsNotNone(coord.last_mail_scan)
+            self.assertIsNotNone(coord.last_mail_scan.tzinfo)
+            self.assertEqual(len(notified), 1)
+
+    async def test_mail_scan_failure_is_tracked(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(tmpdir, imap_cfg={"IMAP_HOST": "x"})
+            with patch.object(
+                coordinator, "fetch_new_numbers", side_effect=Exception("imap down")
+            ):
+                with self.assertRaises(exceptions.HomeAssistantError):
+                    await coord.async_scan_mailbox(force=True)
+            self.assertFalse(coord.last_mail_scan_success)
+            self.assertIsNotNone(coord.last_mail_scan)
+
+    async def test_mail_scan_failure_without_force_returns_zero(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(tmpdir, imap_cfg={"IMAP_HOST": "x"})
+            with patch.object(
+                coordinator, "fetch_new_numbers", side_effect=Exception("imap down")
+            ):
+                self.assertEqual(await coord.async_scan_mailbox(), 0)
+            self.assertFalse(coord.last_mail_scan_success)
+
+    def test_status_entities_reflect_coordinator_state(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(tmpdir, imap_cfg={"IMAP_HOST": "x"})
+            entry = types.SimpleNamespace(entry_id="entry-id", title="DHL Tracking")
+            last_poll = sensor.DHLLastApiPollSensor(coord, entry)
+            last_mail = sensor.DHLLastMailScanSensor(coord, entry)
+            poll_ok = binary_sensor.DHLApiPollStatusSensor(coord, entry)
+            mail_ok = binary_sensor.DHLMailScanStatusSensor(coord, entry)
+
+            self.assertEqual(last_poll.unique_id, "entry-id_last_api_poll")
+            self.assertEqual(last_mail.unique_id, "entry-id_last_mail_scan")
+            self.assertEqual(poll_ok.unique_id, "entry-id_api_poll_success")
+            self.assertEqual(mail_ok.unique_id, "entry-id_mail_scan_success")
+            self.assertEqual(
+                last_poll.device_info["identifiers"], {(const.DOMAIN, "entry-id")}
+            )
+            self.assertTrue(last_poll.available)
+            self.assertTrue(poll_ok.available)
+
+            self.assertIsNone(last_poll.native_value)
+            self.assertIsNone(last_mail.native_value)
+            self.assertIsNone(poll_ok.is_on)
+            self.assertIsNone(mail_ok.is_on)
+
+            coord._last_api_poll = datetime.now(timezone.utc)
+            coord._last_api_poll_success = True
+            coord._last_mail_scan = datetime.now(timezone.utc)
+            coord._last_mail_scan_success = False
+            self.assertEqual(last_poll.native_value, coord.last_api_poll)
+            self.assertEqual(last_mail.native_value, coord.last_mail_scan)
+            self.assertTrue(poll_ok.is_on)
+            self.assertFalse(mail_ok.is_on)
+
+    async def test_mail_entities_only_with_imap(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            entry = types.SimpleNamespace(
+                entry_id="entry-id", title="DHL", async_on_unload=Mock()
+            )
+            for imap_cfg, expected in ((None, 1), ({"IMAP_HOST": "x"}, 2)):
+                coord = self.make_coordinator(tmpdir, imap_cfg=imap_cfg)
+                hass = types.SimpleNamespace(data={const.DOMAIN: {"entry-id": coord}})
+                added = []
+                await sensor.async_setup_entry(hass, entry, added.extend)
+                self.assertEqual(len(added), expected)
+                added = []
+                await binary_sensor.async_setup_entry(hass, entry, added.extend)
+                self.assertEqual(len(added), expected)
 
 
 if __name__ == "__main__":
