@@ -4,6 +4,7 @@ import voluptuous as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
+from homeassistant.helpers import selector
 
 from .const import (
     DOMAIN,
@@ -73,7 +74,9 @@ def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
             default=existing.get(CONF_IMAP_PORT, DEFAULT_IMAP_PORT),
         ): int,
         vol.Optional(CONF_IMAP_USER, default=existing.get(CONF_IMAP_USER, "")): str,
-        vol.Optional(CONF_IMAP_PASS): str,
+        vol.Optional(CONF_IMAP_PASS): selector.TextSelector(
+            selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+        ),
         vol.Optional(
             CONF_IMAP_MAILBOX,
             default=existing.get(CONF_IMAP_MAILBOX, DEFAULT_IMAP_MAILBOX),

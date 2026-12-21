@@ -153,6 +153,28 @@ aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
 aiohttp_client.async_get_clientsession = Mock(return_value=object())
 ha_typing = types.ModuleType("homeassistant.helpers.typing")
 ha_typing.ConfigType = dict
+selector = types.ModuleType("homeassistant.helpers.selector")
+
+
+class TextSelector:
+    def __init__(self, config=None):
+        self.config = config
+
+
+class TextSelectorConfig:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+class TextSelectorType:
+    TEXT = "text"
+    PASSWORD = "password"
+
+
+selector.TextSelector = TextSelector
+selector.TextSelectorConfig = TextSelectorConfig
+selector.TextSelectorType = TextSelectorType
+helpers.selector = selector
 sys.modules.update({
     "homeassistant": homeassistant,
     "homeassistant.config_entries": config_entries,
@@ -162,6 +184,7 @@ sys.modules.update({
     "homeassistant.helpers": helpers,
     "homeassistant.helpers.aiohttp_client": aiohttp_client,
     "homeassistant.helpers.typing": ha_typing,
+    "homeassistant.helpers.selector": selector,
     "homeassistant.helpers.event": event,
     "homeassistant.helpers.entity_platform": entity_platform,
     "homeassistant.helpers.update_coordinator": update_coordinator,
@@ -335,6 +358,20 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         }))
         self.assertEqual(flow.unique_id, "user@imap.example.org/DHL")
         self.assertEqual(result["title"], "DHL Tracking (user@imap.example.org/DHL)")
+
+
+class PasswordFieldTests(unittest.TestCase):
+    def test_imap_password_uses_masked_selector(self):
+        for current in (None, {const.CONF_API_KEY: "key"}):
+            schema = config_flow._config_schema(current)
+            validators = {
+                field.key: validator for field, validator in schema.fields.items()
+            }
+            field = validators[const.CONF_IMAP_PASS]
+            self.assertIsInstance(field, selector.TextSelector)
+            self.assertEqual(
+                field.config.kwargs["type"], selector.TextSelectorType.PASSWORD
+            )
 
 
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
