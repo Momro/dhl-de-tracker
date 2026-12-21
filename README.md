@@ -4,6 +4,8 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 **DHL Shipment Tracking - Unified API** (`https://api-eu.dhl.com/track/shipments`, Auth nur per
 `DHL-API-Key`-Header). Deckt DHL Paket DE (`service: parcel-de`) und DHL Express ab.
 
+> Dieses Projekt ist vollständig **vibe coded** mit **Vibe** von Mistral AI.
+
 ## Voraussetzungen
 - DHL Developer Portal (developer.dhl.com) → App mit API **„Shipment Tracking - Unified“** anlegen
   → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
@@ -70,3 +72,7 @@ Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
 - Live-Test: `DHL_API_KEY=<consumer key> python3 dev/test_tracking_unified.py`
 - Die alte OAuth/Inbox-Variante (Config-Flow v1) ist abgelöst; bestehende Entries migrieren
   automatisch (`async_migrate_entry`)
+
+## Lizenz
+Dieses Projekt steht unter der **Apache License 2.0** — siehe [LICENSE](LICENSE).
+Copyright 2026 Momro
