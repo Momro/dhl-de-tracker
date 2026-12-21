@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DHL Tracking (Unified API + Mailbox-Scan)",
-        "description": "**DHL-API-Key:** DHL Developer Portal → App mit „Shipment Tracking - Unified“ → Consumer Key.\n\n**IMAP (optional):** Postfach, in das DHL-Benachrichtigungen weitergeleitet werden. Nur Mails erlaubter Absender werden ausgewertet (Default: @dhl.de). Die Integration pollt es im einstellbaren Intervall (1, 5, 15, 30 oder 60 Min) selbst und sammelt Sendungsnummern automatisch — kein externer Cron nötig. Sendungsnummern landen in der Tracking-Datei (Default `/config/dhl_tracking_numbers.json`).",
+        "description": "**DHL-API-Key:** DHL Developer Portal → App mit „Shipment Tracking - Unified“ → Consumer Key.\n\n**IMAP (optional):** Postfach, in das DHL-Benachrichtigungen weitergeleitet werden. Nur Mails erlaubter Absender werden ausgewertet (Default: @dhl.de). Die Integration pollt es im einstellbaren Intervall (1, 5, 15, 30 oder 60 Min) selbst und sammelt Sendungsnummern automatisch — kein externer Cron nötig. Sendungsnummern landen in der Tracking-Datei (Default `/config/dhl_tracking_numbers.json`).\n\n**Unterordner:** Vollständigen Pfad angeben, z. B. `INBOX/Benachrichtigungen/DHL-Weiterleitungen`. Das Trennzeichen hängt vom Server ab (`/` oder `.`) — im Fehlerfall listet die Meldung alle verfügbaren Ordner.",
         "data": {
           "api_key": "DHL-API-Key (Consumer Key)",
           "tracking_file": "Pfad zur Tracking-Datei",
@@ -12,7 +12,7 @@
           "imap_port": "IMAP-Port",
           "imap_user": "IMAP-Benutzer",
           "imap_pass": "IMAP-Passwort (App-Passwort)",
-          "imap_mailbox": "IMAP-Postfach",
+          "imap_mailbox": "IMAP-Postfach (vollständiger Pfad, z. B. INBOX/Benachrichtigungen/DHL)",
           "mail_scan_interval": "Mail-Polling in Minuten (1, 5, 15, 30 oder 60)",
           "allowed_senders": "Erlaubte Absender (Komma-getrennt; @dhl.de = ganze Domain)"
         }
@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "DHL Tracking konfigurieren",
-        "description": "Ändere die Einstellungen des bestehenden Eintrags. API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten. Den IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren. Nach dem Speichern wird die Integration neu geladen.",
+        "description": "Ändere die Einstellungen des bestehenden Eintrags. API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten. Den IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren. Bei Unterordnern den vollständigen Pfad angeben (z. B. `INBOX/Benachrichtigungen/DHL-Weiterleitungen`). Nach dem Speichern wird die Integration neu geladen.",
         "data": {
           "api_key": "Neuer DHL-API-Key (leer = unverändert)",
           "tracking_file": "Pfad zur Tracking-Datei",
@@ -40,7 +40,7 @@
           "imap_port": "IMAP-Port",
           "imap_user": "IMAP-Benutzer",
           "imap_pass": "Neues IMAP-Passwort (leer = unverändert)",
-          "imap_mailbox": "IMAP-Postfach",
+          "imap_mailbox": "IMAP-Postfach (vollständiger Pfad, z. B. INBOX/Benachrichtigungen/DHL)",
           "mail_scan_interval": "Mail-Polling in Minuten (1, 5, 15, 30 oder 60)",
           "allowed_senders": "Erlaubte Absender (Komma-getrennt; @dhl.de = ganze Domain)"
         }

@@ -95,6 +95,7 @@ def _select_mailbox(mail: imaplib.IMAP4, mailbox: str) -> None:
             available.append(text.rsplit(" ", 1)[-1].strip('"'))
     raise RuntimeError(
         f"Postfach '{mailbox}' konnte nicht geöffnet werden ({', '.join(failures)}). "
+        f"Bitte den vollständigen Pfad angeben (z. B. 'INBOX/Unterordner/Name'). "
         f"Verfügbare Ordner: {', '.join(available) or 'unbekannt'}"
     )
 

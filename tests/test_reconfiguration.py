@@ -434,6 +434,7 @@ class MailscanSelectTests(unittest.TestCase):
             real_mailscan._select_mailbox(mail, "DHL-Weiterleitung")
         message = str(ctx.exception)
         self.assertIn("Postfach 'DHL-Weiterleitung'", message)
+        self.assertIn("vollständigen Pfad", message)
         self.assertIn("INBOX/DHL-Weiterleitung", message)
 
     def test_fetch_raises_helpful_error_before_search(self):

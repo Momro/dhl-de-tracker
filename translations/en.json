@@ -3,7 +3,7 @@
     "step": {
       "user": {
         "title": "DHL Tracking (Unified API + mailbox scan)",
-        "description": "**DHL API key:** DHL Developer Portal → app with \"Shipment Tracking - Unified\" → Consumer Key.\n\n**IMAP (optional):** mailbox that receives DHL notifications. Only mails from the allowed senders are evaluated (default: @dhl.de). The integration polls it at a configurable interval (1, 5, 15, 30 or 60 min) itself and collects tracking numbers automatically — no external cron needed. Numbers are stored in the tracking file (default `/config/dhl_tracking_numbers.json`).",
+        "description": "**DHL API key:** DHL Developer Portal → app with \"Shipment Tracking - Unified\" → Consumer Key.\n\n**IMAP (optional):** mailbox that receives DHL notifications. Only mails from the allowed senders are evaluated (default: @dhl.de). The integration polls it at a configurable interval (1, 5, 15, 30 or 60 min) itself and collects tracking numbers automatically — no external cron needed. Numbers are stored in the tracking file (default `/config/dhl_tracking_numbers.json`).\n\n**Subfolders:** enter the full path, e.g. `INBOX/Notifications/DHL`. The delimiter depends on the server (`/` or `.`) — on failure the error message lists all available folders.",
         "data": {
           "api_key": "DHL API key (Consumer Key)",
           "tracking_file": "Path to tracking file",
@@ -12,7 +12,7 @@
           "imap_port": "IMAP port",
           "imap_user": "IMAP user",
           "imap_pass": "IMAP password (app password)",
-          "imap_mailbox": "IMAP mailbox",
+          "imap_mailbox": "IMAP mailbox (full path, e.g. INBOX/Notifications/DHL)",
           "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
@@ -31,7 +31,7 @@
     "step": {
       "init": {
         "title": "Configure DHL Tracking",
-        "description": "Change the settings of the existing entry. Leave the API key and IMAP password blank to keep their stored values. Clear the IMAP host to disable the mailbox scan. The integration reloads after saving.",
+        "description": "Change the settings of the existing entry. Leave the API key and IMAP password blank to keep their stored values. Clear the IMAP host to disable the mailbox scan. For subfolders enter the full path (e.g. `INBOX/Notifications/DHL`). The integration reloads after saving.",
         "data": {
           "api_key": "New DHL API key (blank = unchanged)",
           "tracking_file": "Path to tracking file",
@@ -40,7 +40,7 @@
           "imap_port": "IMAP port",
           "imap_user": "IMAP user",
           "imap_pass": "New IMAP password (blank = unchanged)",
-          "imap_mailbox": "IMAP mailbox",
+          "imap_mailbox": "IMAP mailbox (full path, e.g. INBOX/Notifications/DHL)",
           "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
