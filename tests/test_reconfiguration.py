@@ -174,6 +174,26 @@ class TextSelectorType:
 selector.TextSelector = TextSelector
 selector.TextSelectorConfig = TextSelectorConfig
 selector.TextSelectorType = TextSelectorType
+
+
+class SelectSelector:
+    def __init__(self, config=None):
+        self.config = config
+
+
+class SelectSelectorConfig:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+class SelectSelectorMode:
+    LIST = "list"
+    DROPDOWN = "dropdown"
+
+
+selector.SelectSelector = SelectSelector
+selector.SelectSelectorConfig = SelectSelectorConfig
+selector.SelectSelectorMode = SelectSelectorMode
 helpers.selector = selector
 sys.modules.update({
     "homeassistant": homeassistant,
@@ -360,6 +380,26 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["title"], "DHL Tracking (user@imap.example.org/DHL)")
 
 
+class MailIntervalFieldTests(unittest.TestCase):
+    def _interval_field(self, current):
+        schema = config_flow._config_schema(current)
+        fields = {f.key: (f, v) for f, v in schema.fields.items()}
+        return fields[const.CONF_MAIL_SCAN_INTERVAL]
+
+    def test_saved_interval_is_preselected(self):
+        marker, select = self._interval_field({const.CONF_MAIL_SCAN_INTERVAL: 30})
+        self.assertIsInstance(select, selector.SelectSelector)
+        options = select.config.kwargs["options"]
+        self.assertEqual(options, ["1", "5", "15", "30", "60"])
+        self.assertEqual(marker.default, "30")
+        self.assertIn(marker.default, options)
+
+    def test_default_interval_is_preselected_for_new_entries(self):
+        marker, select = self._interval_field(None)
+        self.assertEqual(marker.default, "15")
+        self.assertIn(marker.default, select.config.kwargs["options"])
+
+
 class PasswordFieldTests(unittest.TestCase):
     def test_imap_password_uses_masked_selector(self):
         for current in (None, {const.CONF_API_KEY: "key"}):
@@ -405,7 +445,7 @@ class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(fields[const.CONF_API_KEY].default, UNDEFINED)
         self.assertIs(fields[const.CONF_IMAP_PASS].default, UNDEFINED)
         self.assertEqual(fields[const.CONF_TRACKING_NUMBERS].default, "123")
-        self.assertEqual(fields[const.CONF_MAIL_SCAN_INTERVAL].default, 15)
+        self.assertEqual(fields[const.CONF_MAIL_SCAN_INTERVAL].default, "15")
 
     async def test_save_updates_entry_and_reloads(self):
         result = await self.flow.async_step_init({

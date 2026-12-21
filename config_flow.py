@@ -83,8 +83,13 @@ def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
         ): str,
         vol.Optional(
             CONF_MAIL_SCAN_INTERVAL,
-            default=existing.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL),
-        ): vol.All(vol.Coerce(int), vol.In(MAIL_SCAN_INTERVAL_CHOICES)),
+            default=str(existing.get(CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL)),
+        ): selector.SelectSelector(
+            selector.SelectSelectorConfig(
+                options=[str(choice) for choice in MAIL_SCAN_INTERVAL_CHOICES],
+                mode=selector.SelectSelectorMode.LIST,
+            )
+        ),
     })
 
 
