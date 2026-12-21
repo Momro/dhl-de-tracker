@@ -118,6 +118,25 @@ def _validation_error(data: Dict[str, Any]) -> Optional[str]:
     return None
 
 
+def _entry_unique_id(data: Dict[str, Any]) -> Optional[str]:
+    """Eindeutige ID pro IMAP-Postfach; Einträge ohne IMAP bekommen keine."""
+    host = _text(data.get(CONF_IMAP_HOST)).lower()
+    if not host:
+        return None
+    user = _text(data.get(CONF_IMAP_USER)).lower()
+    mailbox = _text(data.get(CONF_IMAP_MAILBOX)) or DEFAULT_IMAP_MAILBOX
+    return f"{user}@{host}/{mailbox}"
+
+
+def _entry_title(data: Dict[str, Any]) -> str:
+    unique_id = _entry_unique_id(data)
+    if unique_id is None:
+        return "DHL Tracking"
+    mailbox = _text(data.get(CONF_IMAP_MAILBOX)) or DEFAULT_IMAP_MAILBOX
+    suffix = unique_id if mailbox != DEFAULT_IMAP_MAILBOX else unique_id.rsplit("/", 1)[0]
+    return f"DHL Tracking ({suffix})"
+
+
 class DHLTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     """Config Flow v4: API-Key, Sendungsnummern, Tracking-Datei und optionaler IMAP-Scan."""
 
@@ -136,9 +155,11 @@ class DHLTrackingConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if error:
                 errors["base"] = error
             else:
-                await self.async_set_unique_id(DOMAIN)
-                self._abort_if_unique_id_configured()
-                return self.async_create_entry(title="DHL Tracking", data=data)
+                unique_id = _entry_unique_id(data)
+                if unique_id is not None:
+                    await self.async_set_unique_id(unique_id)
+                    self._abort_if_unique_id_configured()
+                return self.async_create_entry(title=_entry_title(data), data=data)
 
         return self.async_show_form(
             step_id="user",
@@ -157,10 +178,18 @@ class DHLTrackingOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             data = _data_from_input(user_input, current)
             error = _validation_error(data)
+            unique_id = _entry_unique_id(data)
+            if not error and unique_id is not None:
+                for entry in self.hass.config_entries.async_entries(DOMAIN):
+                    if entry.entry_id != self._config_entry.entry_id and entry.unique_id == unique_id:
+                        error = "already_configured"
+                        break
             if error:
                 errors["base"] = error
             else:
-                self.hass.config_entries.async_update_entry(self._config_entry, data=data)
+                self.hass.config_entries.async_update_entry(
+                    self._config_entry, data=data, unique_id=unique_id
+                )
                 await self.hass.config_entries.async_reload(self._config_entry.entry_id)
                 return self.async_create_entry(title="", data={})
 

@@ -18,7 +18,7 @@ async def async_setup_entry(
         coordinator,
         entry,
         async_add_entities,
-        lambda coordinator, number: [DHLLiveTrackingSensor(coordinator, number)],
+        lambda coordinator, number: [DHLLiveTrackingSensor(coordinator, number, entry.entry_id)],
     )
 
 
@@ -27,7 +27,7 @@ class DHLLiveTrackingSensor(DHLParcelEntity, BinarySensorEntity):
 
     @property
     def unique_id(self):
-        return f"{self.shipment_number}_live"
+        return f"{self._entry_id}_{self.shipment_number}_live"
 
     @property
     def name(self):

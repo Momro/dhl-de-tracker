@@ -21,8 +21,8 @@ async def async_setup_entry(
         entry,
         async_add_entities,
         lambda coordinator, number: [
-            DHLStatusSensor(coordinator, number),
-            DHLLastEventSensor(coordinator, number),
+            DHLStatusSensor(coordinator, number, entry.entry_id),
+            DHLLastEventSensor(coordinator, number, entry.entry_id),
         ],
     )
 
@@ -35,10 +35,11 @@ def _location_of(event: Dict[str, Any]) -> str:
 class DHLParcelEntity(CoordinatorEntity):
     """Base class for DHL parcel entities."""
 
-    def __init__(self, coordinator, shipment_number):
+    def __init__(self, coordinator, shipment_number, entry_id):
         """Initialize."""
         super().__init__(coordinator)
         self.shipment_number = shipment_number
+        self._entry_id = entry_id
 
     @property
     def parcel_data(self):
@@ -48,7 +49,7 @@ class DHLParcelEntity(CoordinatorEntity):
     @property
     def device_info(self):
         return {
-            "identifiers": {(DOMAIN, self.shipment_number)},
+            "identifiers": {(DOMAIN, f"{self._entry_id}_{self.shipment_number}")},
             "name": f"DHL {self.shipment_number}",
             "manufacturer": "DHL",
             "model": self.parcel_data.get("service") or "Sendung",
@@ -60,7 +61,7 @@ class DHLStatusSensor(DHLParcelEntity, SensorEntity):
 
     @property
     def unique_id(self):
-        return f"{self.shipment_number}_status"
+        return f"{self._entry_id}_{self.shipment_number}_status"
 
     @property
     def name(self):
@@ -108,7 +109,7 @@ class DHLLastEventSensor(DHLParcelEntity, SensorEntity):
 
     @property
     def unique_id(self):
-        return f"{self.shipment_number}_last_event"
+        return f"{self._entry_id}_{self.shipment_number}_last_event"
 
     @property
     def name(self):

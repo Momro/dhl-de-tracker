@@ -19,6 +19,12 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 - HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
 - Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach), Mail-Intervall + Pfad zur Tracking-Datei
 
+## Mehrere Einträge / Postfächer
+- Pro Postfach einen eigenen Eintrag anlegen: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking" (beliebig oft wiederholbar)
+- Einträge heißen automatisch `DHL Tracking (<user>@<host>)`; dasselbe Postfach (User@Host/Postfach) kann nicht doppelt angelegt werden
+- **Pro Eintrag eine eigene Tracking-Datei konfigurieren** (z. B. `/config/dhl_tracking_numbers_2.json`), damit sich die Einträge nicht dieselben Nummern teilen
+- Entitäten und Geräte sind pro Eintrag getrennt (Unique-IDs enthalten die Eintrags-ID) — gleiche Sendungsnummern in zwei Einträgen kollidieren nicht
+
 ## Bestehenden Eintrag ändern
 - HA: Einstellungen → Geräte & Dienste → **DHL Tracking** → **Konfigurieren**
 - Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
@@ -54,6 +60,10 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
 
 ## Hinweise
+- **Update auf 2.0.0:** Entitäten-Unique-IDs enthalten jetzt die Eintrags-ID. Bestehende
+  Entitäten werden dadurch **einmalig neu angelegt** — alter Verlauf und individuelle
+  Anpassungen (Namen, Icons) gehen verloren; die alten, nicht mehr benötigten Entitäten
+  können in HA entfernt werden.
 - Keine Secrets ins Repo committen — API-Keys liegen lokal in `/vibe/keys/`
 - Die Unified API macht Fuzzy-Matching bei unbekannten Nummern; die Integration akzeptiert
   nur exakte `id`/`pieceIds`-Treffer (Datenschutz)
