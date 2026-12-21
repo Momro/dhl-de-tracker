@@ -60,6 +60,10 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 
 ## Entities
 - Button `Mails jetzt prüfen` (integration-wide, only with IMAP configuration)
+- Sensor `DHL Letzte API-Abfrage` — time of the last DHL API poll (UTC)
+- Binary sensor `DHL API-Abfrage erfolgreich` — ON when the last poll succeeded
+- Sensor `DHL Letzter Mailabruf` (only with IMAP configuration) — time of the last mail fetch (UTC)
+- Binary sensor `DHL Mailabruf erfolgreich` (only with IMAP configuration) — ON when the last fetch succeeded
 
 ### Per tracking number
 - Sensor `DHL Status <nr>` — German status text; attributes: statusCode, statusDetailed, events (top 10), product, weight, serviceUrl

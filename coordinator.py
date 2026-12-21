@@ -1,7 +1,7 @@
 import asyncio
 import json
 import os
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Dict, List, Optional
 
@@ -53,6 +53,9 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         self._mail_scan_interval = timedelta(minutes=mail_scan_interval)
         self._mail_scan_lock = asyncio.Lock()
         self._last_mail_scan: Optional[datetime] = None
+        self._last_mail_scan_success: Optional[bool] = None
+        self._last_api_poll: Optional[datetime] = None
+        self._last_api_poll_success: Optional[bool] = None
         self._delivered_cleanup: Dict[str, datetime] = {}
 
     @property
@@ -63,6 +66,22 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
     def mail_scan_interval(self) -> timedelta:
         return self._mail_scan_interval
 
+    @property
+    def last_mail_scan(self) -> Optional[datetime]:
+        return self._last_mail_scan
+
+    @property
+    def last_mail_scan_success(self) -> Optional[bool]:
+        return self._last_mail_scan_success
+
+    @property
+    def last_api_poll(self) -> Optional[datetime]:
+        return self._last_api_poll
+
+    @property
+    def last_api_poll_success(self) -> Optional[bool]:
+        return self._last_api_poll_success
+
     async def async_scan_mailbox(self, force: bool = False) -> int:
         if not self._imap_cfg:
             if force:
@@ -70,7 +89,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             return 0
 
         async with self._mail_scan_lock:
-            now = datetime.now()
+            now = datetime.now(timezone.utc)
             if (
                 not force
                 and self._last_mail_scan
@@ -89,11 +108,15 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
                         partial(merge_into_json, self.tracking_file, numbers)
                     )
             except Exception as err:
+                self._last_mail_scan_success = False
+                self.async_update_listeners()
                 LOGGER.warning("Mailbox-Scan (IMAP) fehlgeschlagen: %s", err)
                 if force:
                     raise HomeAssistantError(f"Mailbox-Scan fehlgeschlagen: {err}") from err
                 return 0
 
+            self._last_mail_scan_success = True
+            self.async_update_listeners()
             LOGGER.info(
                 "Mailbox-Scan: %d Sendungsnummern gefunden, %d neu",
                 len(numbers),
@@ -159,12 +182,16 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> Dict[str, Dict[str, Any]]:
         numbers = self._read_tracking_numbers()
+        self._last_api_poll = datetime.now(timezone.utc)
         try:
             shipments = await self.api.async_track_all(numbers)
         except DHLTrackingAuthError as err:
+            self._last_api_poll_success = False
             raise UpdateFailed(f"DHL API-Key ungültig: {err}") from err
         except Exception as err:
+            self._last_api_poll_success = False
             raise UpdateFailed(f"Fehler bei der DHL API: {err}") from err
+        self._last_api_poll_success = True
 
         now = datetime.now()
         kept: Dict[str, Dict[str, Any]] = {}
