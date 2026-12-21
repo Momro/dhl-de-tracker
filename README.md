@@ -1,83 +1,85 @@
 # DHL Tracking (Home Assistant Custom Integration)
 
-Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über die offizielle
-**DHL Shipment Tracking - Unified API** (`https://api-eu.dhl.com/track/shipments`, Auth nur per
-`DHL-API-Key`-Header). Deckt DHL Paket DE (`service: parcel-de`) und DHL Express ab.
+> **Language:** English (this document) · [Deutsche Version](README.de.md)
 
-> Dieses Projekt ist vollständig **vibe coded** mit **Vibe** von Mistral AI.
+Custom integration `dhl_tracking` for Home Assistant: shipment tracking via the official
+**DHL Shipment Tracking - Unified API** (`https://api-eu.dhl.com/track/shipments`, auth only via
+`DHL-API-Key` header). Covers DHL Paket DE (`service: parcel-de`) and DHL Express.
 
-## Voraussetzungen
-- DHL Developer Portal (developer.dhl.com) → App mit API **„Shipment Tracking - Unified“** anlegen
-  → **Consumer Key** kopieren (das ist der `DHL-API-Key`)
-- Optional: dediziertes IMAP-Postfach, in das DHL-Benachrichtigungen weitergeleitet werden
-  (Gmail: App-Passwort). Die Integration pollt es **selbst im einstellbaren Intervall**
-  (1, 5, 15, 30 oder 60 Minuten; Default 15) und sammelt Sendungsnummern automatisch —
-  kein externer Cron nötig.
-- **Absender-Allowlist** (Default `@dhl.de`): nur Mails erlaubter Absender werden ausgewertet —
-  `noreply@dhl.de` = exakte Adresse, `@dhl.de` = ganze Domain (Anti-Spoofing-getestet)
+> This project is entirely **vibe coded** with **Vibe** by Mistral AI.
+
+## Prerequisites
+- DHL Developer Portal (developer.dhl.com) → create an app with the **"Shipment Tracking - Unified"** API
+  → copy the **Consumer Key** (this is your `DHL-API-Key`)
+- Optional: a dedicated IMAP mailbox that DHL notifications are forwarded to
+  (Gmail: app password). The integration **polls it itself at a configurable interval**
+  (1, 5, 15, 30 or 60 minutes; default 15) and collects tracking numbers automatically —
+  no external cron needed.
+- **Sender allowlist** (default `@dhl.de`): only mails from allowed senders are evaluated —
+  `noreply@dhl.de` = exact address, `@dhl.de` = entire domain (anti-spoofing tested)
 
 ## Installation
-- `custom_components/dhl_tracking/` nach `/config/custom_components/` kopieren (z. B. per SMB), HA neu starten
-- HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
-- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach), Mail-Intervall + Pfad zur Tracking-Datei
+- Copy `custom_components/dhl_tracking/` to `/config/custom_components/` (e.g. via SMB), restart HA
+- HA: Settings → Devices & Services → Add integration → "DHL Tracking"
+- Config flow: DHL API key, optional comma-separated tracking numbers, IMAP access (host/port/user/pass/mailbox), mail interval + path to the tracking file
 
-## Mehrere Einträge / Postfächer
-- Pro Postfach einen eigenen Eintrag anlegen: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking" (beliebig oft wiederholbar)
-- Einträge heißen automatisch `DHL Tracking (<user>@<host>)`; dasselbe Postfach (User@Host/Postfach) kann nicht doppelt angelegt werden
-- **Pro Eintrag eine eigene Tracking-Datei konfigurieren** (z. B. `/config/dhl_tracking_numbers_2.json`), damit sich die Einträge nicht dieselben Nummern teilen
-- Entitäten und Geräte sind pro Eintrag getrennt (Unique-IDs enthalten die Eintrags-ID) — gleiche Sendungsnummern in zwei Einträgen kollidieren nicht
+## Multiple entries / mailboxes
+- Create a separate entry per mailbox: Settings → Devices & Services → Add integration → "DHL Tracking" (repeatable any number of times)
+- Entries are automatically named `DHL Tracking (<user>@<host>)`; the same mailbox (user@host/mailbox) cannot be added twice
+- **Configure a separate tracking file per entry** (e.g. `/config/dhl_tracking_numbers_2.json`) so the entries do not share the same numbers
+- Entities and devices are separated per entry (unique IDs contain the entry ID) — identical tracking numbers in two entries do not collide
 
-## Bestehenden Eintrag ändern
-- HA: Einstellungen → Geräte & Dienste → **DHL Tracking** → **Konfigurieren**
-- Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
-- API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten
-- IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren
-- Mail-Polling auf 1, 5, 15, 30 oder 60 Minuten einstellen
-- Nach dem Speichern lädt HA die Integration automatisch neu und erstellt die Entitäten
+## Changing an existing entry
+- HA: Settings → Devices & Services → **DHL Tracking** → **Configure**
+- Enter tracking numbers directly, comma-separated; the API key alone cannot list account shipments
+- Leave the API key and IMAP password blank to keep the stored values
+- Clear the IMAP host to disable the mailbox scan
+- Set mail polling to 1, 5, 15, 30 or 60 minutes
+- After saving, HA automatically reloads the integration and creates the entities
+- **Nested folders:** enter the full folder path (e.g. `INBOX.Benachrichtigungen.DHL-Weiterleitung`); the delimiter depends on the server (`.` or `/`)
 
-## Mails manuell prüfen
-- Bei konfiguriertem IMAP erscheint der Button **„Mails jetzt prüfen“**.
-- Der Button ignoriert das Intervall einmalig, liest ungelesene Mails und aktualisiert danach die DHL-Sendungsdaten sofort.
-- Neu gefundene Sendungen erhalten ohne weiteren Reload ihre Sensoren und Buttons.
-- Fehler werden im HA-Log protokolliert; der manuelle Aufruf bricht mit einer Fehlermeldung ab.
+## Checking mails manually
+- With IMAP configured, the **"Mails jetzt prüfen"** (check mails now) button appears.
+- The button ignores the interval once, reads unread mails and then immediately updates the DHL shipment data.
+- Newly found shipments get their sensors and buttons without another reload.
+- Errors are written to the HA log; a manual call aborts with an error message.
 
-## Sendungsnummern-Erkennung
-- Gelesen werden nur **ungelesene** Mails im konfigurierten Postfach; verarbeitete Mails werden als gelesen markiert.
-- Zuerst prüft die **Absender-Allowlist** die echte From-Adresse (Default `@dhl.de`). **Bei weitergeleiteten Mails:** Steht statt DHL deine eigene Adresse als Absender drin, trage diese zusätzlich ein (z. B. `@dhl.de, achimpfister@posteo.de`).
-- Gesucht wird in Betreff und Text (**Plaintext und HTML**) nach Mustern: `piececode=…`/`wc=…` aus Tracking-Links, `Sendungsnummer(n): …`, `JD…`/`JJD…`; als Fallback lange Ziffernfolgen (10–20 Stellen).
+## Tracking number detection
+- Only **unread** mails in the configured mailbox are read; processed mails are marked as read.
+- The **sender allowlist** checks the actual From address first (default `@dhl.de`). **For forwarded mails:** if your own address appears as the sender instead of DHL, add it as well (e.g. `@dhl.de, achimpfister@posteo.de`).
+- Subject and body (**plaintext and HTML**) are searched for patterns: `piececode=…`/`wc=…` from tracking links, `Sendungsnummer(n): …`, `JD…`/`JJD…`; fallback: long digit sequences (10–20 digits).
 
-## Datenfluss (alles in der Integration)
+## Data flow (everything inside the integration)
 ```
-Manuelle Nummern ───────────────────────────────┐
-DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /config/dhl_tracking_numbers.json
-   → Coordinator liest Konfiguration + Datei → api-eu.dhl.com/track/shipments pro Nummer → Sensoren in HA
+Manual numbers ─────────────────────────────────┐
+DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/dhl_tracking_numbers.json
+   → coordinator reads config + file → api-eu.dhl.com/track/shipments per number → sensors in HA
 ```
 
-`tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
+`tools/mailwatch.py` remains as a standalone CLI for dev/tests (`--config` points to an env file).
 
 ## Entities
-- Button `Mails jetzt prüfen` (integration-weit, nur mit IMAP-Konfiguration)
+- Button `Mails jetzt prüfen` (integration-wide, only with IMAP configuration)
 
-### Pro Sendungsnummer
-- Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
-- Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
-- Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung (dann 5-Minuten-Polling, sonst 60 Min)
-- Button `Paket löschen <nr>`
+### Per tracking number
+- Sensor `DHL Status <nr>` — German status text; attributes: statusCode, statusDetailed, events (top 10), product, weight, serviceUrl
+- Sensor `DHL letzter Scan <nr>` — latest event (timestamp, description, location)
+- Binary sensor `DHL in Zustellung <nr>` — ON while out for delivery (then 5-minute polling, otherwise 60 min)
+- Button `Paket löschen <nr>` (delete parcel)
 
-Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
+Delivered shipments are automatically hidden after 7 days.
 
-## Hinweise
-- **Update auf 2.0.0:** Entitäten-Unique-IDs enthalten jetzt die Eintrags-ID. Bestehende
-  Entitäten werden dadurch **einmalig neu angelegt** — alter Verlauf und individuelle
-  Anpassungen (Namen, Icons) gehen verloren; die alten, nicht mehr benötigten Entitäten
-  können in HA entfernt werden.
-- Keine Secrets ins Repo committen — API-Keys liegen lokal in `/vibe/keys/`
-- Die Unified API macht Fuzzy-Matching bei unbekannten Nummern; die Integration akzeptiert
-  nur exakte `id`/`pieceIds`-Treffer (Datenschutz)
-- Live-Test: `DHL_API_KEY=<consumer key> python3 dev/test_tracking_unified.py`
-- Die alte OAuth/Inbox-Variante (Config-Flow v1) ist abgelöst; bestehende Entries migrieren
-  automatisch (`async_migrate_entry`)
+## Notes
+- **Update to 2.0.0:** entity unique IDs now contain the entry ID. Existing entities are
+  therefore **recreated once** — old history and individual customizations (names, icons)
+  are lost; the old, no longer needed entities can be removed in HA.
+- Never commit secrets to the repo — API keys are stored locally in `/vibe/keys/`
+- The Unified API does fuzzy matching for unknown numbers; the integration only accepts
+  exact `id`/`pieceIds` matches (privacy)
+- Live test: `DHL_API_KEY=<consumer key> python3 dev/test_tracking_unified.py`
+- The old OAuth/inbox variant (config flow v1) is superseded; existing entries migrate
+  automatically (`async_migrate_entry`)
 
-## Lizenz
-Dieses Projekt steht unter der **Apache License 2.0** — siehe [LICENSE](LICENSE).
+## License
+This project is licensed under the **Apache License 2.0** — see [LICENSE](LICENSE).
 Copyright 2026 Momro
