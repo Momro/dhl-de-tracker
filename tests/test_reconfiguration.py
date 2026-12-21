@@ -238,6 +238,10 @@ setup = importlib.util.module_from_spec(setup_spec)
 sys.modules[PACKAGE] = setup
 setup_spec.loader.exec_module(setup)
 
+mailscan_spec = importlib.util.spec_from_file_location("dhl_mailscan_real", ROOT / "mailscan.py")
+real_mailscan = importlib.util.module_from_spec(mailscan_spec)
+mailscan_spec.loader.exec_module(real_mailscan)
+
 
 class TrackingNumberTests(unittest.TestCase):
     def test_normalizes_and_deduplicates_numbers(self):
@@ -378,6 +382,94 @@ class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
         }))
         self.assertEqual(flow.unique_id, "user@imap.example.org/DHL")
         self.assertEqual(result["title"], "DHL Tracking (user@imap.example.org/DHL)")
+
+
+class FakeIMAP:
+    def __init__(self, select_results, list_lines=None):
+        self.select_results = select_results
+        self.list_lines = list_lines or []
+        self.select_calls = []
+        self.searched = False
+
+    def login(self, user, password):
+        return "OK", []
+
+    def select(self, name):
+        self.select_calls.append(name)
+        return self.select_results.get(name, ("NO", [b"unknown folder"]))
+
+    def list(self):
+        return "OK", self.list_lines
+
+    def search(self, charset, *criteria):
+        self.searched = True
+        return "OK", [b""]
+
+    def logout(self):
+        return "OK", []
+
+
+class MailscanSelectTests(unittest.TestCase):
+    def test_direct_select_works(self):
+        mail = FakeIMAP({"INBOX": ("OK", [b"0"])})
+        real_mailscan._select_mailbox(mail, "INBOX")
+        self.assertEqual(mail.select_calls, ["INBOX"])
+
+    def test_fallback_to_inbox_subfolder(self):
+        mail = FakeIMAP({"INBOX/DHL-Weiterleitung": ("OK", [b"3"])})
+        real_mailscan._select_mailbox(mail, "DHL-Weiterleitung")
+        self.assertEqual(
+            mail.select_calls, ["DHL-Weiterleitung", "INBOX/DHL-Weiterleitung"]
+        )
+
+    def test_failed_select_lists_available_folders(self):
+        mail = FakeIMAP(
+            {},
+            list_lines=[
+                b'(\\HasNoChildren) "/" "INBOX"',
+                b'(\\HasNoChildren) "/" "INBOX/DHL-Weiterleitung"',
+            ],
+        )
+        with self.assertRaises(RuntimeError) as ctx:
+            real_mailscan._select_mailbox(mail, "DHL-Weiterleitung")
+        message = str(ctx.exception)
+        self.assertIn("Postfach 'DHL-Weiterleitung'", message)
+        self.assertIn("INBOX/DHL-Weiterleitung", message)
+
+    def test_fetch_raises_helpful_error_before_search(self):
+        mail = FakeIMAP(
+            {},
+            list_lines=[b'(\\HasNoChildren) "/" "INBOX"'],
+        )
+        cfg = {
+            "IMAP_HOST": "imap.example.org",
+            "IMAP_PORT": 993,
+            "MAIL_USER": "user",
+            "MAIL_PASS": "pass",
+            "MAILBOX": "DHL-Weiterleitung",
+        }
+        with patch.object(
+            real_mailscan, "imaplib", types.SimpleNamespace(IMAP4_SSL=Mock(return_value=mail))
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                real_mailscan.fetch_new_numbers(cfg)
+        self.assertIn("Verfügbare Ordner", str(ctx.exception))
+        self.assertFalse(mail.searched)
+
+    def test_fetch_happy_path_without_mails(self):
+        mail = FakeIMAP({"INBOX": ("OK", [b"0"])})
+        cfg = {
+            "IMAP_HOST": "imap.example.org",
+            "IMAP_PORT": 993,
+            "MAIL_USER": "user",
+            "MAIL_PASS": "pass",
+            "MAILBOX": "INBOX",
+        }
+        with patch.object(
+            real_mailscan, "imaplib", types.SimpleNamespace(IMAP4_SSL=Mock(return_value=mail))
+        ):
+            self.assertEqual(real_mailscan.fetch_new_numbers(cfg), [])
+        self.assertTrue(mail.searched)
 
 
 class MailIntervalFieldTests(unittest.TestCase):

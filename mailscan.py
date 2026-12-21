@@ -65,6 +65,40 @@ def is_dhl_mail(from_addr: str, subject: str, allowed_senders: list | None = Non
     return any(h in blob for h in DHL_SENDER_HINTS)
 
 
+def _select_mailbox(mail: imaplib.IMAP4, mailbox: str) -> None:
+    """Wählt das Postfach aus und prüft das Ergebnis.
+
+    Bisher wurde der SELECT-Rückgabewert ignoriert: Schlug er fehl, blieb die
+    Verbindung im AUTH-Zustand und SEARCH scheiterte kryptisch mit
+    'command SEARCH illegal in state AUTH'. Bei Misserfolg werden gängige
+    Varianten (INBOX/<name>, INBOX.<name>) probiert; klappt nichts, wirft der
+    Fehler die auf dem Server verfügbaren Ordner aus.
+    """
+    candidates = [mailbox]
+    if " " in mailbox:
+        candidates.append(f'"{mailbox}"')
+    if not mailbox.upper().startswith("INBOX"):
+        candidates += [f"INBOX/{mailbox}", f"INBOX.{mailbox}"]
+    failures = []
+    for name in dict.fromkeys(candidates):
+        typ, _data = mail.select(name)
+        if typ == "OK":
+            if name != mailbox:
+                log.info("Postfach '%s' wurde als '%s' geöffnet", mailbox, name)
+            return
+        failures.append(f"{name}: {typ}")
+    available = []
+    typ, data = mail.list()
+    if typ == "OK":
+        for line in data or []:
+            text = line.decode(errors="replace") if isinstance(line, bytes) else str(line)
+            available.append(text.rsplit(" ", 1)[-1].strip('"'))
+    raise RuntimeError(
+        f"Postfach '{mailbox}' konnte nicht geöffnet werden ({', '.join(failures)}). "
+        f"Verfügbare Ordner: {', '.join(available) or 'unbekannt'}"
+    )
+
+
 def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list | None = None) -> list:
     """Liest UNSEEN-Mails aus dem Postfach und liefert neue DHL-Sendungsnummern.
 
@@ -77,7 +111,7 @@ def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list |
     mail = imaplib.IMAP4_SSL(host, port, ssl_context=ctx)
     try:
         mail.login(cfg["MAIL_USER"], cfg["MAIL_PASS"])
-        mail.select(mailbox)
+        _select_mailbox(mail, mailbox)
         typ, data = mail.search(None, "UNSEEN")
         if typ != "OK":
             log.error("IMAP SEARCH failed: %s", typ)
