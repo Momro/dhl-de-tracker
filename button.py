@@ -9,9 +9,10 @@ from .sensor import DHLParcelEntity
 
 
 class DHLMailPollButton(ButtonEntity):
-    def __init__(self, coordinator, entry_id):
+    def __init__(self, coordinator, entry):
         self.coordinator = coordinator
-        self._entry_id = entry_id
+        self._entry_id = entry.entry_id
+        self._entry_title = entry.title
 
     @property
     def unique_id(self):
@@ -29,7 +30,7 @@ class DHLMailPollButton(ButtonEntity):
     def device_info(self):
         return {
             "identifiers": {(DOMAIN, self._entry_id)},
-            "name": "DHL Tracking",
+            "name": self._entry_title or "DHL Tracking",
             "manufacturer": "DHL",
         }
 
@@ -42,7 +43,7 @@ class DHLDeleteButton(DHLParcelEntity, ButtonEntity):
 
     @property
     def unique_id(self):
-        return f"{self.shipment_number}_delete"
+        return f"{self._entry_id}_{self.shipment_number}_delete"
 
     @property
     def name(self):
@@ -63,11 +64,11 @@ async def async_setup_entry(
     """Set up the button platform."""
     coordinator = hass.data[DOMAIN][entry.entry_id]
     if coordinator.imap_configured:
-        async_add_entities([DHLMailPollButton(coordinator, entry.entry_id)])
+        async_add_entities([DHLMailPollButton(coordinator, entry)])
 
     track_shipment_entities(
         coordinator,
         entry,
         async_add_entities,
-        lambda coordinator, number: [DHLDeleteButton(coordinator, number)],
+        lambda coordinator, number: [DHLDeleteButton(coordinator, number, entry.entry_id)],
     )

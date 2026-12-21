@@ -24,7 +24,7 @@
       "invalid_mail_scan_interval": "Allowed intervals: 1, 5, 15, 30 or 60 minutes."
     },
     "abort": {
-      "already_configured": "Already configured"
+      "already_configured": "This mailbox is already configured in another entry."
     }
   },
   "options": {
@@ -49,7 +49,8 @@
     "error": {
       "api_key_required": "Enter a DHL API key.",
       "imap_incomplete": "IMAP host requires user and password.",
-      "invalid_mail_scan_interval": "Allowed intervals: 1, 5, 15, 30 or 60 minutes."
+      "invalid_mail_scan_interval": "Allowed intervals: 1, 5, 15, 30 or 60 minutes.",
+      "already_configured": "This mailbox is already configured in another entry."
     }
   }
 }

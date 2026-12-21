@@ -42,7 +42,13 @@ class Flow:
         return {"type": "create_entry", **kwargs}
 
 
+class AbortFlow(Exception):
+    pass
+
+
 class ConfigFlow(Flow):
+    existing_unique_ids = set()
+
     def __init_subclass__(cls, domain=None, **kwargs):
         super().__init_subclass__(**kwargs)
 
@@ -50,7 +56,8 @@ class ConfigFlow(Flow):
         self.unique_id = unique_id
 
     def _abort_if_unique_id_configured(self):
-        pass
+        if getattr(self, "unique_id", None) in self.existing_unique_ids:
+            raise AbortFlow("already_configured")
 
 
 class OptionsFlow(Flow):
@@ -180,6 +187,8 @@ mailscan.merge_into_json = Mock()
 sys.modules[f"{PACKAGE}.mailscan"] = mailscan
 coordinator = importlib.import_module(f"{PACKAGE}.coordinator")
 entity_helpers = importlib.import_module(f"{PACKAGE}.entity_helpers")
+sensor = importlib.import_module(f"{PACKAGE}.sensor")
+binary_sensor = importlib.import_module(f"{PACKAGE}.binary_sensor")
 button = importlib.import_module(f"{PACKAGE}.button")
 setup_spec = importlib.util.spec_from_file_location(PACKAGE, ROOT / "__init__.py")
 setup = importlib.util.module_from_spec(setup_spec)
@@ -266,10 +275,73 @@ class TrackingNumberTests(unittest.TestCase):
         )
 
 
+class ConfigFlowTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        ConfigFlow.existing_unique_ids = set()
+
+    def tearDown(self):
+        ConfigFlow.existing_unique_ids = set()
+
+    def make_input(self, overrides=None):
+        user_input = {
+            const.CONF_API_KEY: "api-key",
+            const.CONF_TRACKING_FILE: "/config/tracking.json",
+            const.CONF_TRACKING_NUMBERS: "",
+            const.CONF_ALLOWED_SENDERS: "@dhl.de",
+            const.CONF_IMAP_HOST: "imap.example.org",
+            const.CONF_IMAP_PORT: 993,
+            const.CONF_IMAP_USER: "User",
+            const.CONF_IMAP_PASS: "password",
+            const.CONF_IMAP_MAILBOX: "INBOX",
+            const.CONF_MAIL_SCAN_INTERVAL: 15,
+        }
+        user_input.update(overrides or {})
+        return user_input
+
+    async def test_first_entry_uses_mailbox_unique_id_and_title(self):
+        flow = config_flow.DHLTrackingConfigFlow()
+        result = await flow.async_step_user(self.make_input())
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(flow.unique_id, "user@imap.example.org/INBOX")
+        self.assertEqual(result["title"], "DHL Tracking (user@imap.example.org)")
+
+    async def test_second_mailbox_entry_is_allowed(self):
+        ConfigFlow.existing_unique_ids = {"other@imap.example.org/INBOX"}
+        flow = config_flow.DHLTrackingConfigFlow()
+        result = await flow.async_step_user(self.make_input())
+        self.assertEqual(result["type"], "create_entry")
+
+    async def test_same_mailbox_twice_aborts(self):
+        ConfigFlow.existing_unique_ids = {"user@imap.example.org/INBOX"}
+        flow = config_flow.DHLTrackingConfigFlow()
+        with self.assertRaises(AbortFlow):
+            await flow.async_step_user(self.make_input())
+
+    async def test_entry_without_imap_has_no_unique_id(self):
+        flow = config_flow.DHLTrackingConfigFlow()
+        result = await flow.async_step_user(self.make_input({
+            const.CONF_IMAP_HOST: "",
+            const.CONF_IMAP_USER: "",
+            const.CONF_IMAP_PASS: "",
+        }))
+        self.assertEqual(result["type"], "create_entry")
+        self.assertEqual(result["title"], "DHL Tracking")
+        self.assertIsNone(getattr(flow, "unique_id", None))
+
+    async def test_title_includes_non_default_mailbox(self):
+        flow = config_flow.DHLTrackingConfigFlow()
+        result = await flow.async_step_user(self.make_input({
+            const.CONF_IMAP_MAILBOX: "DHL",
+        }))
+        self.assertEqual(flow.unique_id, "user@imap.example.org/DHL")
+        self.assertEqual(result["title"], "DHL Tracking (user@imap.example.org/DHL)")
+
+
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.entry = types.SimpleNamespace(
             entry_id="entry-id",
+            unique_id="user@imap.example.org/INBOX",
             data={
                 const.CONF_API_KEY: "old-api-key",
                 const.CONF_TRACKING_FILE: "/config/tracking.json",
@@ -286,6 +358,7 @@ class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
         self.manager = types.SimpleNamespace(
             async_update_entry=Mock(),
             async_reload=AsyncMock(),
+            async_entries=Mock(return_value=[self.entry]),
         )
         self.flow.hass = types.SimpleNamespace(config_entries=self.manager)
 
@@ -313,8 +386,45 @@ class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data[const.CONF_API_KEY], "old-api-key")
         self.assertEqual(data[const.CONF_IMAP_PASS], "old-password")
         self.assertEqual(data[const.CONF_TRACKING_NUMBERS], ["123", "456"])
+        self.assertEqual(
+            self.manager.async_update_entry.call_args.kwargs["unique_id"],
+            "user@imap.example.org/INBOX",
+        )
         self.manager.async_reload.assert_awaited_once_with("entry-id")
         self.assertEqual(result["type"], "create_entry")
+
+    async def test_duplicate_mailbox_shows_error(self):
+        other = types.SimpleNamespace(
+            entry_id="other-entry",
+            unique_id="user@imap.example.org/INBOX",
+        )
+        self.manager.async_entries.return_value = [self.entry, other]
+        self.entry.unique_id = "old@imap.example.org/INBOX"
+        result = await self.flow.async_step_init({
+            const.CONF_API_KEY: "",
+            const.CONF_TRACKING_FILE: "/config/tracking.json",
+            const.CONF_TRACKING_NUMBERS: "123",
+            const.CONF_ALLOWED_SENDERS: "@dhl.de",
+            const.CONF_IMAP_HOST: "imap.example.org",
+            const.CONF_IMAP_PORT: 993,
+            const.CONF_IMAP_USER: "user",
+            const.CONF_IMAP_PASS: "",
+            const.CONF_IMAP_MAILBOX: "INBOX",
+        })
+        self.assertEqual(result["type"], "form")
+        self.assertEqual(result["errors"], {"base": "already_configured"})
+        self.manager.async_update_entry.assert_not_called()
+
+    async def test_disabling_imap_clears_unique_id(self):
+        result = await self.flow.async_step_init({
+            const.CONF_API_KEY: "",
+            const.CONF_TRACKING_FILE: "/config/tracking.json",
+            const.CONF_TRACKING_NUMBERS: "123",
+            const.CONF_ALLOWED_SENDERS: "@dhl.de",
+            const.CONF_IMAP_HOST: "",
+        })
+        self.assertEqual(result["type"], "create_entry")
+        self.assertIsNone(self.manager.async_update_entry.call_args.kwargs["unique_id"])
 
 
 class CoordinatorTests(unittest.TestCase):
@@ -416,9 +526,14 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
 class MailButtonTests(unittest.IsolatedAsyncioTestCase):
     async def test_button_press_calls_manual_poll(self):
         instance = types.SimpleNamespace(async_manual_poll=AsyncMock())
-        entity = button.DHLMailPollButton(instance, "entry-id")
+        entry = types.SimpleNamespace(entry_id="entry-id", title="DHL Tracking (user@host)")
+        entity = button.DHLMailPollButton(instance, entry)
         await entity.async_press()
         instance.async_manual_poll.assert_awaited_once_with()
+        self.assertEqual(entity.unique_id, "entry-id_mail_poll")
+        self.assertEqual(
+            entity.device_info["name"], "DHL Tracking (user@host)"
+        )
 
     async def test_button_setup_works_with_empty_shipments(self):
         listeners = []
@@ -432,7 +547,9 @@ class MailButtonTests(unittest.IsolatedAsyncioTestCase):
             data={},
             async_add_listener=add_listener,
         )
-        entry = types.SimpleNamespace(entry_id="entry-id", async_on_unload=Mock())
+        entry = types.SimpleNamespace(
+            entry_id="entry-id", title="DHL Tracking", async_on_unload=Mock()
+        )
         hass = types.SimpleNamespace(data={const.DOMAIN: {"entry-id": instance}})
         add_entities = Mock()
         await button.async_setup_entry(hass, entry, add_entities)
@@ -440,6 +557,40 @@ class MailButtonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(entities), 1)
         self.assertIsInstance(entities[0], button.DHLMailPollButton)
         entry.async_on_unload.assert_called_once()
+
+
+class EntityUniqueIdTests(unittest.TestCase):
+    def make_coordinator(self):
+        return types.SimpleNamespace(data={
+            "123": {"status": {"description": "Ok"}, "events": []},
+        })
+
+    def test_unique_ids_are_scoped_per_entry(self):
+        instance = self.make_coordinator()
+        entities = [
+            sensor.DHLStatusSensor(instance, "123", "entry-1"),
+            sensor.DHLLastEventSensor(instance, "123", "entry-1"),
+            binary_sensor.DHLLiveTrackingSensor(instance, "123", "entry-1"),
+            button.DHLDeleteButton(instance, "123", "entry-1"),
+        ]
+        self.assertEqual(
+            [entity.unique_id for entity in entities],
+            [
+                "entry-1_123_status",
+                "entry-1_123_last_event",
+                "entry-1_123_live",
+                "entry-1_123_delete",
+            ],
+        )
+
+    def test_same_number_in_other_entry_does_not_collide(self):
+        instance = self.make_coordinator()
+        first = sensor.DHLStatusSensor(instance, "123", "entry-1")
+        second = sensor.DHLStatusSensor(instance, "123", "entry-2")
+        self.assertNotEqual(first.unique_id, second.unique_id)
+        self.assertNotEqual(
+            first.device_info["identifiers"], second.device_info["identifiers"]
+        )
 
 
 class EntityHelperTests(unittest.TestCase):

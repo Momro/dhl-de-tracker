@@ -24,7 +24,7 @@
       "invalid_mail_scan_interval": "Erlaubte Intervalle: 1, 5, 15, 30 oder 60 Minuten."
     },
     "abort": {
-      "already_configured": "Bereits konfiguriert"
+      "already_configured": "Dieses Postfach ist bereits in einem anderen Eintrag konfiguriert."
     }
   },
   "options": {
@@ -49,7 +49,8 @@
     "error": {
       "api_key_required": "Bitte einen DHL-API-Key eingeben.",
       "imap_incomplete": "Bei IMAP-Host müssen Benutzer und Passwort gesetzt sein.",
-      "invalid_mail_scan_interval": "Erlaubte Intervalle: 1, 5, 15, 30 oder 60 Minuten."
+      "invalid_mail_scan_interval": "Erlaubte Intervalle: 1, 5, 15, 30 oder 60 Minuten.",
+      "already_configured": "Dieses Postfach ist bereits in einem anderen Eintrag konfiguriert."
     }
   }
 }
