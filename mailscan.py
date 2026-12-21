@@ -20,7 +20,9 @@ log = logging.getLogger(__name__)
 # Sendungsnummern-Muster (piececode > wc > 'Sendungsnummer:' > JD); Fallback lange Ziffern
 RE_PIECECODE = re.compile(r"piececode=([A-Za-z0-9]{8,30})", re.IGNORECASE)
 RE_WC = re.compile(r"[?&]wc=([A-Za-z0-9]{8,30})", re.IGNORECASE)
-RE_SENDUNGSNUMMER = re.compile(r"Sendungsnummer[:\s]+([A-Za-z0-9]{8,30})", re.IGNORECASE)
+RE_SENDUNGSNUMMER = re.compile(
+    r"Sendungsnummer(?:\(n\))?(?:[:\s]|<[^>]+>)+([A-Za-z0-9]{8,30})", re.IGNORECASE
+)
 RE_DIGITS = re.compile(r"\b(\d{10,20})\b")
 RE_JD = re.compile(r"\b(JD\d{10,25}|JJD\d{10,25})\b", re.IGNORECASE)
 
@@ -130,7 +132,7 @@ def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list |
             body = ""
             if msg.is_multipart():
                 for part in msg.walk():
-                    if part.get_content_type() == "text/plain":
+                    if part.get_content_type() in ("text/plain", "text/html"):
                         try:
                             body += part.get_content()
                         except Exception:

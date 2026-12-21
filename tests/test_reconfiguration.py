@@ -7,6 +7,7 @@ import tempfile
 import types
 import unittest
 from datetime import datetime, timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -473,6 +474,65 @@ class MailscanSelectTests(unittest.TestCase):
         self.assertTrue(mail.searched)
 
 
+class FakeIMAPWithMail(FakeIMAP):
+    def __init__(self, message_bytes):
+        super().__init__({"INBOX": ("OK", [b"1"])})
+        self.message_bytes = message_bytes
+
+    def search(self, charset, *criteria):
+        self.searched = True
+        return "OK", [b"1"]
+
+    def fetch(self, mid, query):
+        return "OK", [(b"1", self.message_bytes)]
+
+    def store(self, mid, flags, value):
+        return "OK", []
+
+
+class ExtractTrackingNumbersTests(unittest.TestCase):
+    def test_sendungsnummer_label_with_parenthesized_n(self):
+        found = real_mailscan.extract_tracking_numbers(
+            "Einlieferungsbeleg", "Sendungsnummer(n):\n238062292509"
+        )
+        self.assertEqual(found, ["238062292509"])
+
+    def test_html_label_with_tags_between_label_and_number(self):
+        html = (
+            "<td>Sendungsnummer(n):</td><td>"
+            '<a href="https://www.dhl.de/verfolgen?piececode=238062292509">238062292509</a>'
+            "</td>"
+        )
+        found = real_mailscan.extract_tracking_numbers("Einlieferungsbeleg", html)
+        self.assertIn("238062292509", found)
+
+    def test_html_only_mail_yields_numbers(self):
+        msg = EmailMessage()
+        msg["Subject"] = "Einlieferungsbeleg: Ihr Versand an der Packstation"
+        msg["From"] = "DHL Packstation <packstation@dhl.de>"
+        msg.add_alternative(
+            "<html><body>Ihre Versandinformationen "
+            "Sendungsnummer(n): "
+            '<a href="https://www.dhl.de/verfolgen?piececode=238062292509">238062292509</a>'
+            "</body></html>",
+            subtype="html",
+        )
+        self.assertTrue(msg.is_multipart())
+        mail = FakeIMAPWithMail(msg.as_bytes())
+        cfg = {
+            "IMAP_HOST": "imap.example.org",
+            "IMAP_PORT": 993,
+            "MAIL_USER": "user",
+            "MAIL_PASS": "pass",
+            "MAILBOX": "INBOX",
+        }
+        with patch.object(
+            real_mailscan, "imaplib", types.SimpleNamespace(IMAP4_SSL=Mock(return_value=mail))
+        ):
+            numbers = real_mailscan.fetch_new_numbers(cfg, allowed_senders=["@dhl.de"])
+        self.assertIn("238062292509", numbers)
+
+
 class MailIntervalFieldTests(unittest.TestCase):
     def _interval_field(self, current):
         schema = config_flow._config_schema(current)
@@ -623,6 +683,22 @@ class CoordinatorTests(unittest.TestCase):
                 Path(directory) / "missing.json",
             )
             self.assertEqual(instance._read_tracking_numbers(), ["123"])
+
+    def test_missing_tracking_file_is_created_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tracking_file = Path(directory) / "new.json"
+            instance = self.make_coordinator([], tracking_file)
+            self.assertEqual(instance._read_tracking_numbers(), [])
+            self.assertTrue(tracking_file.exists())
+            data = json.loads(tracking_file.read_text(encoding="utf-8"))
+            self.assertEqual(data, {"updated": None, "shipments": {}})
+
+    def test_unwritable_tracking_file_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "blocker"
+            blocker.write_text("x", encoding="utf-8")
+            instance = self.make_coordinator([], blocker / "tracking.json")
+            self.assertEqual(instance._read_tracking_numbers(), [])
 
 
 class MailPollingTests(unittest.IsolatedAsyncioTestCase):

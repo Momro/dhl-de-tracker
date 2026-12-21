@@ -41,6 +41,11 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 - Neu gefundene Sendungen erhalten ohne weiteren Reload ihre Sensoren und Buttons.
 - Fehler werden im HA-Log protokolliert; der manuelle Aufruf bricht mit einer Fehlermeldung ab.
 
+## Sendungsnummern-Erkennung
+- Gelesen werden nur **ungelesene** Mails im konfigurierten Postfach; verarbeitete Mails werden als gelesen markiert.
+- Zuerst prüft die **Absender-Allowlist** die echte From-Adresse (Default `@dhl.de`). **Bei weitergeleiteten Mails:** Steht statt DHL deine eigene Adresse als Absender drin, trage diese zusätzlich ein (z. B. `@dhl.de, achimpfister@posteo.de`).
+- Gesucht wird in Betreff und Text (**Plaintext und HTML**) nach Mustern: `piececode=…`/`wc=…` aus Tracking-Links, `Sendungsnummer(n): …`, `JD…`/`JJD…`; als Fallback lange Ziffernfolgen (10–20 Stellen).
+
 ## Datenfluss (alles in der Integration)
 ```
 Manuelle Nummern ───────────────────────────────┐
