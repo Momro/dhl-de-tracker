@@ -624,6 +624,22 @@ class CoordinatorTests(unittest.TestCase):
             )
             self.assertEqual(instance._read_tracking_numbers(), ["123"])
 
+    def test_missing_tracking_file_is_created_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tracking_file = Path(directory) / "new.json"
+            instance = self.make_coordinator([], tracking_file)
+            self.assertEqual(instance._read_tracking_numbers(), [])
+            self.assertTrue(tracking_file.exists())
+            data = json.loads(tracking_file.read_text(encoding="utf-8"))
+            self.assertEqual(data, {"updated": None, "shipments": {}})
+
+    def test_unwritable_tracking_file_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as directory:
+            blocker = Path(directory) / "blocker"
+            blocker.write_text("x", encoding="utf-8")
+            instance = self.make_coordinator([], blocker / "tracking.json")
+            self.assertEqual(instance._read_tracking_numbers(), [])
+
 
 class MailPollingTests(unittest.IsolatedAsyncioTestCase):
     def make_coordinator(self, interval=15):

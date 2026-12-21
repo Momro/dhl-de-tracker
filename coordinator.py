@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, Dict, List, Optional
@@ -119,11 +120,28 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
                 data = json.load(f)
             numbers.extend(data.get("shipments", {}).keys())
         except FileNotFoundError:
-            if not numbers:
-                LOGGER.warning("Tracking-Datei nicht gefunden: %s", self.tracking_file)
+            self._ensure_tracking_file()
         except Exception as err:
             LOGGER.error("Tracking-Datei %s nicht lesbar: %s", self.tracking_file, err)
         return list(dict.fromkeys(numbers))
+
+    def _ensure_tracking_file(self) -> None:
+        """Legt eine leere Tracking-Datei an, falls sie noch nicht existiert.
+
+        Verhindert die wiederkehrende Warnung „Tracking-Datei nicht gefunden"
+        bei frischen Einträgen, bevor der erste Mailbox-Scan Nummern gefunden hat.
+        """
+        try:
+            os.makedirs(os.path.dirname(self.tracking_file) or ".", exist_ok=True)
+            with open(self.tracking_file, "w", encoding="utf-8") as f:
+                json.dump({"updated": None, "shipments": {}}, f, indent=2, ensure_ascii=False)
+            LOGGER.info("Tracking-Datei angelegt: %s", self.tracking_file)
+        except Exception as err:
+            LOGGER.warning(
+                "Tracking-Datei %s konnte nicht angelegt werden: %s",
+                self.tracking_file,
+                err,
+            )
 
     @staticmethod
     def _status_code(shipment: Dict[str, Any]) -> str:
