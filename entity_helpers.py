@@ -7,6 +7,9 @@ def track_shipment_entities(coordinator, entry, async_add_entities, entity_facto
     @callback
     def _async_add_new_entities():
         data = coordinator.data or {}
+        known_numbers.difference_update(
+            getattr(coordinator, "deleted_numbers", set())
+        )
         new_numbers = sorted(set(data) - known_numbers)
         if not new_numbers:
             return

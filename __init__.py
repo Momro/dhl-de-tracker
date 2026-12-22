@@ -80,6 +80,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         mail_scan_interval=entry.data.get(
             CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL
         ),
+        entry=entry,
     )
 
     try:

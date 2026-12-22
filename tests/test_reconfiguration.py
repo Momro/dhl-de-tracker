@@ -145,6 +145,13 @@ event = types.ModuleType("homeassistant.helpers.event")
 event.async_track_time_interval = Mock()
 entity_platform = types.ModuleType("homeassistant.helpers.entity_platform")
 entity_platform.AddEntitiesCallback = object
+device_registry = types.ModuleType("homeassistant.helpers.device_registry")
+device_registry.async_get = Mock()
+entity_registry = types.ModuleType("homeassistant.helpers.entity_registry")
+entity_registry.async_get = Mock()
+entity_registry.async_entries_for_config_entry = Mock()
+helpers.device_registry = device_registry
+helpers.entity_registry = entity_registry
 components = types.ModuleType("homeassistant.components")
 button_component = types.ModuleType("homeassistant.components.button")
 button_component.ButtonEntity = ButtonEntity
@@ -272,6 +279,8 @@ sys.modules.update({
     "homeassistant.util.dt": dt_util,
     "homeassistant.helpers.event": event,
     "homeassistant.helpers.entity_platform": entity_platform,
+    "homeassistant.helpers.device_registry": device_registry,
+    "homeassistant.helpers.entity_registry": entity_registry,
     "homeassistant.helpers.update_coordinator": update_coordinator,
     "homeassistant.components": components,
     "homeassistant.components.button": button_component,
@@ -1133,6 +1142,35 @@ class EntityHelperTests(unittest.TestCase):
         listeners[0]()
         self.assertEqual(len(added), 4)
 
+    def test_explicitly_deleted_shipment_can_be_added_again(self):
+        listeners = []
+
+        def add_listener(listener):
+            listeners.append(listener)
+            return lambda: None
+
+        instance = types.SimpleNamespace(
+            data={"123": {}},
+            deleted_numbers=set(),
+            async_add_listener=add_listener,
+        )
+        entry = types.SimpleNamespace(async_on_unload=Mock())
+        added = []
+        entity_helpers.track_shipment_entities(
+            instance,
+            entry,
+            added.extend,
+            lambda coordinator, number: [f"{number}-status"],
+        )
+        instance.data = {}
+        instance.deleted_numbers.add("123")
+        listeners[0]()
+        instance.data = {"123": {}}
+        instance.deleted_numbers.clear()
+        listeners[0]()
+
+        self.assertEqual(added, ["123-status", "123-status"])
+
 
 class SetupTests(unittest.IsolatedAsyncioTestCase):
     def test_rate_limiter_is_shared_per_api_key(self):
@@ -1207,6 +1245,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result)
         instance = created[0]
         self.assertEqual(instance.scan_calls, 1)
+        self.assertIs(instance.kwargs["entry"], entry)
         self.assertEqual(instance.kwargs["mail_scan_interval"], 5)
         self.assertEqual(instance.kwargs["imap_cfg"], {
             "IMAP_HOST": "imap.example.org",
@@ -1330,14 +1369,17 @@ class FakeHass:
 
 
 class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
-    def make_coordinator(self, tmpdir, imap_cfg=None, fake_api=None, numbers=None):
+    def make_coordinator(
+        self, tmpdir, imap_cfg=None, fake_api=None, numbers=None, entry=None, hass=None
+    ):
         return coordinator.DHLTrackingDataUpdateCoordinator(
-            FakeHass(),
+            hass or FakeHass(),
             fake_api or types.SimpleNamespace(async_track_all=AsyncMock(return_value={})),
             str(Path(tmpdir) / "tracking.json"),
             tracking_numbers=numbers or [],
             imap_cfg=imap_cfg,
             allowed_senders=["@dhl.de"],
+            entry=entry,
         )
 
     async def test_api_poll_success_is_tracked(self):
@@ -1387,6 +1429,76 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse(coord.last_api_poll_success)
             self.assertEqual(coord.update_interval, timedelta(hours=2))
+
+    async def test_delete_removes_sources_data_and_registry_entries(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tracking_file = Path(tmpdir) / "tracking.json"
+            tracking_file.write_text(json.dumps({
+                "shipments": {"123": {}, "456": {}},
+            }), encoding="utf-8")
+            entry = types.SimpleNamespace(
+                entry_id="entry-id",
+                data={const.CONF_TRACKING_NUMBERS: ["123", "789"]},
+            )
+            hass = FakeHass()
+            hass.config_entries = types.SimpleNamespace(
+                async_update_entry=Mock()
+            )
+            coord = self.make_coordinator(
+                tmpdir,
+                numbers=["123", "789"],
+                entry=entry,
+                hass=hass,
+            )
+            coord.data = {"123": {"status": {}}, "456": {"status": {}}}
+            coord._delivered_cleanup = {"123": datetime.now(timezone.utc)}
+            entity_registry = Mock()
+            device_registry = Mock()
+            device_registry.async_get_device.return_value = types.SimpleNamespace(
+                id="device-123"
+            )
+            entities = [
+                types.SimpleNamespace(
+                    unique_id="entry-id_123_status",
+                    entity_id="sensor.dhl_123",
+                ),
+                types.SimpleNamespace(
+                    unique_id="entry-id_last_api_poll",
+                    entity_id="sensor.last_poll",
+                ),
+                types.SimpleNamespace(
+                    unique_id="entry-id_1234_status",
+                    entity_id="sensor.dhl_1234",
+                ),
+            ]
+
+            with patch.object(
+                coordinator.er, "async_get", return_value=entity_registry
+            ), patch.object(
+                coordinator.er,
+                "async_entries_for_config_entry",
+                return_value=entities,
+            ), patch.object(
+                coordinator.dr, "async_get", return_value=device_registry
+            ):
+                await coord.async_delete_parcel("123")
+
+            stored = json.loads(tracking_file.read_text(encoding="utf-8"))
+            self.assertEqual(stored["shipments"], {"456": {}})
+            entry_data = hass.config_entries.async_update_entry.call_args.kwargs[
+                "data"
+            ]
+            self.assertEqual(entry_data[const.CONF_TRACKING_NUMBERS], ["789"])
+            self.assertEqual(coord._tracking_numbers, ["789"])
+            self.assertEqual(coord.data, {"456": {"status": {}}})
+            entity_registry.async_remove.assert_called_once_with("sensor.dhl_123")
+            device_registry.async_get_device.assert_called_once_with(
+                identifiers={(const.DOMAIN, "entry-id_123")}
+            )
+            device_registry.async_remove_device.assert_called_once_with("device-123")
+            self.assertEqual(coord.deleted_numbers, {"123"})
+            self.assertNotIn("123", coord._delivered_cleanup)
+            self.assertEqual(coord._read_tracking_numbers(), ["789", "456"])
 
     async def test_delivered_shipment_is_not_fetched_again(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1466,6 +1578,19 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertEqual(await coord.async_scan_mailbox(), 0)
             self.assertFalse(coord.last_mail_scan_success)
+
+    def test_delivered_status_uses_final_text(self):
+        instance = types.SimpleNamespace(data={
+            "123": {
+                "status": {
+                    "statusCode": "delivered",
+                    "description": "Die Sendung wurde zugestellt.",
+                }
+            }
+        })
+        entity = sensor.DHLStatusSensor(instance, "123", "entry-id")
+
+        self.assertEqual(entity.native_value, "Zugestellt")
 
     def test_status_entities_reflect_coordinator_state(self):
         with tempfile.TemporaryDirectory() as tmpdir:
