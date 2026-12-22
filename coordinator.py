@@ -3,6 +3,7 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 from functools import partial
+from math import ceil
 from typing import Any, Dict, List, Optional
 
 from homeassistant.exceptions import HomeAssistantError
@@ -14,10 +15,18 @@ from .const import (
     LOGGER,
     UPDATE_INTERVAL_NORMAL,
     UPDATE_INTERVAL_DELIVERY,
+    UPDATE_INTERVAL_DELIVERY_WINDOW,
+    API_POLLING_DAILY_BUDGET,
     DEFAULT_MAIL_SCAN_INTERVAL,
+    DELIVERED_RETENTION,
     STATUS_DELIVERED,
 )
-from .api import DHLTrackingApi, DHLTrackingAuthError
+from .api import (
+    DHLTrackingApi,
+    DHLTrackingAuthError,
+    DHLTrackingRateLimitError,
+)
+from .delivery_window import delivery_window_active
 from .mailscan import fetch_new_numbers, merge_into_json
 
 
@@ -180,11 +189,58 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
     def is_in_delivery(self, shipment_number: str) -> bool:
         return self._in_delivery((self.data or {}).get(shipment_number, {}))
 
+    def _polling_interval(
+        self,
+        request_count: int,
+        shipments: Dict[str, Dict[str, Any]],
+        now: datetime,
+    ) -> timedelta:
+        if any(
+            self._status_code(shipment) != STATUS_DELIVERED
+            and delivery_window_active(shipment, now)
+            for shipment in shipments.values()
+        ):
+            interval = UPDATE_INTERVAL_DELIVERY_WINDOW
+        elif any(self._in_delivery(shipment) for shipment in shipments.values()):
+            interval = UPDATE_INTERVAL_DELIVERY
+        else:
+            interval = UPDATE_INTERVAL_NORMAL
+        budget_minutes = ceil(
+            1440 * max(1, request_count) / API_POLLING_DAILY_BUDGET
+        )
+        return timedelta(
+            minutes=max(interval.total_seconds() / 60, budget_minutes)
+        )
+
     async def _async_update_data(self) -> Dict[str, Dict[str, Any]]:
+        now = datetime.now(timezone.utc)
         numbers = self._read_tracking_numbers()
-        self._last_api_poll = datetime.now(timezone.utc)
+        previous = self.data or {}
+        kept: Dict[str, Dict[str, Any]] = {}
+        numbers_to_fetch = []
+        for nr in numbers:
+            delivered_at = self._delivered_cleanup.get(nr)
+            if delivered_at is not None:
+                if now - delivered_at <= DELIVERED_RETENTION and nr in previous:
+                    kept[nr] = previous[nr]
+                continue
+            numbers_to_fetch.append(nr)
+        self._delivered_cleanup = {
+            nr: timestamp
+            for nr, timestamp in self._delivered_cleanup.items()
+            if nr in numbers
+        }
+
+        self._last_api_poll = now
         try:
-            shipments = await self.api.async_track_all(numbers)
+            shipments = await self.api.async_track_all(numbers_to_fetch)
+        except DHLTrackingRateLimitError as err:
+            self._last_api_poll_success = False
+            self.update_interval = max(
+                UPDATE_INTERVAL_DELIVERY,
+                err.retry_after or UPDATE_INTERVAL_DELIVERY,
+            )
+            raise UpdateFailed(f"DHL API-Limit erreicht: {err}") from err
         except DHLTrackingAuthError as err:
             self._last_api_poll_success = False
             raise UpdateFailed(f"DHL API-Key ungültig: {err}") from err
@@ -193,23 +249,15 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(f"Fehler bei der DHL API: {err}") from err
         self._last_api_poll_success = True
 
-        now = datetime.now()
-        kept: Dict[str, Dict[str, Any]] = {}
-        for nr, s in shipments.items():
-            if self._status_code(s) == STATUS_DELIVERED:
-                # Zugestellte Sendungen nach 7 Tagen ausblenden
-                if nr not in self._delivered_cleanup:
-                    self._delivered_cleanup[nr] = now
-                if now - self._delivered_cleanup[nr] > timedelta(days=7):
-                    continue
+        for nr, shipment in shipments.items():
+            if self._status_code(shipment) == STATUS_DELIVERED:
+                self._delivered_cleanup.setdefault(nr, now)
             else:
                 self._delivered_cleanup.pop(nr, None)
-            kept[nr] = s
+            kept[nr] = shipment
 
-        self.update_interval = (
-            UPDATE_INTERVAL_DELIVERY
-            if any(self._in_delivery(s) for s in kept.values())
-            else UPDATE_INTERVAL_NORMAL
+        self.update_interval = self._polling_interval(
+            len(numbers_to_fetch), kept, now
         )
         return kept
 

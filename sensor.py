@@ -7,6 +7,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import DHLTrackingDataUpdateCoordinator
+from .delivery_window import format_delivery_window, get_delivery_window
 from .entity_helpers import track_shipment_entities
 
 
@@ -30,6 +31,7 @@ async def async_setup_entry(
             DHLLastEventSensor(coordinator, number, entry.entry_id),
             DHLSenderSensor(coordinator, number, entry.entry_id),
             DHLReceiverSensor(coordinator, number, entry.entry_id),
+            DHLDeliveryWindowSensor(coordinator, number, entry.entry_id),
         ],
     )
 
@@ -201,6 +203,38 @@ class DHLReceiverSensor(DHLPartySensor):
     _fallback_role = "consignee"
     _label = "Empfänger"
     _icon = "mdi:account-arrow-down"
+
+
+class DHLDeliveryWindowSensor(DHLParcelEntity, SensorEntity):
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_{self.shipment_number}_delivery_window"
+
+    @property
+    def name(self):
+        return f"DHL Lieferzeitfenster {self.shipment_number}"
+
+    @property
+    def icon(self):
+        return "mdi:clock-outline"
+
+    @property
+    def native_value(self):
+        return format_delivery_window(self.parcel_data)
+
+    @property
+    def extra_state_attributes(self):
+        start, end = get_delivery_window(self.parcel_data)
+        estimated = self.parcel_data.get("estimatedTimeOfDelivery")
+        remark = self.parcel_data.get("estimatedTimeOfDeliveryRemark")
+        if not any((start, end, estimated, remark)):
+            return {}
+        return {
+            "estimated_from": start.isoformat() if start else None,
+            "estimated_through": end.isoformat() if end else None,
+            "estimated_time_of_delivery": estimated,
+            "remark": remark,
+        }
 
 
 class DHLStatusSensor(DHLParcelEntity, SensorEntity):
