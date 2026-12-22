@@ -20,6 +20,7 @@ from .const import (
     API_POLLING_DAILY_BUDGET,
     CONF_TRACKING_NUMBERS,
     DEFAULT_MAIL_SCAN_INTERVAL,
+    DELIVERED_RETENTION,
     STATUS_DELIVERED,
 )
 from .api import (
@@ -69,7 +70,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         self._last_mail_scan_success: Optional[bool] = None
         self._last_api_poll: Optional[datetime] = None
         self._last_api_poll_success: Optional[bool] = None
-        self._delivered_numbers: set[str] = set()
+        self._delivered_cleanup: Dict[str, datetime] = {}
 
     @property
     def imap_configured(self) -> bool:
@@ -231,12 +232,17 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         kept: Dict[str, Dict[str, Any]] = {}
         numbers_to_fetch = []
         for nr in numbers:
-            if nr in self._delivered_numbers:
-                if nr in previous:
+            delivered_at = self._delivered_cleanup.get(nr)
+            if delivered_at is not None:
+                if now - delivered_at <= DELIVERED_RETENTION and nr in previous:
                     kept[nr] = previous[nr]
                 continue
             numbers_to_fetch.append(nr)
-        self._delivered_numbers.intersection_update(numbers)
+        self._delivered_cleanup = {
+            nr: timestamp
+            for nr, timestamp in self._delivered_cleanup.items()
+            if nr in numbers
+        }
 
         self._last_api_poll = now
         try:
@@ -258,9 +264,9 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
 
         for nr, shipment in shipments.items():
             if self._status_code(shipment) == STATUS_DELIVERED:
-                self._delivered_numbers.add(nr)
+                self._delivered_cleanup.setdefault(nr, now)
             else:
-                self._delivered_numbers.discard(nr)
+                self._delivered_cleanup.pop(nr, None)
             kept[nr] = shipment
 
         self.update_interval = self._polling_interval(
@@ -317,7 +323,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
                 self._entry, data=entry_data
             )
             self._tracking_numbers = tracking_numbers
-        self._delivered_numbers.discard(shipment_number)
+        self._delivered_cleanup.pop(shipment_number, None)
         self._deleted_numbers.add(shipment_number)
         self._remove_registry_entries(shipment_number)
         data = dict(self.data or {})

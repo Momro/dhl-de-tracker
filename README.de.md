@@ -76,7 +76,7 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 
 Namen und Adressen erscheinen, sofern die DHL-API sie für den jeweiligen Dienst bereitstellt; andernfalls bleibt der Sensorwert unbekannt.
 
-Zugestellte Sendungen bleiben mit dem finalen Status **„Zugestellt“** sichtbar und werden nicht erneut abgefragt. Erst **„Paket löschen“** entfernt sie vollständig.
+Zugestellte Sendungen bleiben sieben Tage mit dem finalen Status **„Zugestellt“** sichtbar und werden in dieser Zeit nicht erneut abgefragt. Danach werden sie automatisch ausgeblendet; **„Paket löschen“** entfernt sie sofort vollständig.
 
 ## API-Limit und Polling
 - Innerhalb eines aktiven Lieferzeitfensters beträgt das Intervall 10 Minuten, sonst während der Zustellung 30 Minuten und im Normalbetrieb 60 Minuten. Bei mehreren Sendungen wird es automatisch verlängert; das planmäßige Polling ist auf 200 Aufrufe/Tag pro Eintrag ausgelegt.

@@ -76,7 +76,7 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 
 Names and addresses appear when provided by the DHL API for the respective service; otherwise the sensor value remains unknown.
 
-Delivered shipments remain visible with the final status **“Zugestellt”** and are not fetched again. **“Paket löschen”** removes them completely.
+Delivered shipments remain visible for seven days with the final status **“Zugestellt”** and are not fetched again during that period. Afterwards they are hidden automatically; **“Paket löschen”** removes them immediately and completely.
 
 ## API limits and polling
 - The interval is 10 minutes during an active delivery window, 30 minutes otherwise while out for delivery, and 60 minutes during normal operation. It is automatically extended for multiple shipments; scheduled polling is budgeted at 200 calls/day per entry.

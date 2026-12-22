@@ -1451,6 +1451,7 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
                 hass=hass,
             )
             coord.data = {"123": {"status": {}}, "456": {"status": {}}}
+            coord._delivered_cleanup = {"123": datetime.now(timezone.utc)}
             entity_registry = Mock()
             device_registry = Mock()
             device_registry.async_get_device.return_value = types.SimpleNamespace(
@@ -1496,6 +1497,7 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             )
             device_registry.async_remove_device.assert_called_once_with("device-123")
             self.assertEqual(coord.deleted_numbers, {"123"})
+            self.assertNotIn("123", coord._delivered_cleanup)
             self.assertEqual(coord._read_tracking_numbers(), ["789", "456"])
 
     async def test_delivered_shipment_is_not_fetched_again(self):
@@ -1521,7 +1523,7 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
                 fake_api.async_track_all.call_args_list[1].args[0], []
             )
 
-    async def test_delivered_shipment_remains_visible_without_new_fetch(self):
+    async def test_delivered_shipment_expires_without_new_fetch(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             shipment = {"status": {"statusCode": "delivered"}}
             fake_api = types.SimpleNamespace(
@@ -1531,11 +1533,15 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
                 tmpdir, fake_api=fake_api, numbers=["123"]
             )
             coord.data = {"123": shipment}
-            coord._delivered_numbers = {"123"}
+            coord._delivered_cleanup = {
+                "123": datetime.now(timezone.utc)
+                - const.DELIVERED_RETENTION
+                - timedelta(seconds=1)
+            }
 
             result = await coord._async_update_data()
 
-            self.assertEqual(result, {"123": shipment})
+            self.assertEqual(result, {})
             fake_api.async_track_all.assert_awaited_once_with([])
 
     async def test_mail_scan_success_is_tracked_and_notifies_listeners(self):
