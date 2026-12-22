@@ -40,13 +40,32 @@ class DHLMailScanStatusSensor(DHLEntryEntity, BinarySensorEntity):
 
     @property
     def icon(self):
+        if not self.coordinator.mail_scan_enabled:
+            return "mdi:email-off"
         if self.is_on is None:
             return "mdi:email-sync"
         return "mdi:email-check" if self.is_on else "mdi:email-alert"
 
     @property
     def is_on(self):
+        if not self.coordinator.mail_scan_enabled:
+            return None
         return self.coordinator.last_mail_scan_success
+
+    @property
+    def extra_state_attributes(self):
+        enabled = self.coordinator.mail_scan_enabled
+        if not enabled:
+            status = "disabled"
+        elif self.is_on is None:
+            status = "unknown"
+        else:
+            status = "success" if self.is_on else "error"
+        return {
+            "automatic_enabled": enabled,
+            "status": status,
+            "last_success": self.coordinator.last_mail_scan_success,
+        }
 
 
 class DHLApiPollStatusSensor(DHLEntryEntity, BinarySensorEntity):
@@ -62,13 +81,27 @@ class DHLApiPollStatusSensor(DHLEntryEntity, BinarySensorEntity):
 
     @property
     def icon(self):
+        if self.coordinator.api_poll_idle:
+            return "mdi:sleep"
         if self.is_on is None:
             return "mdi:api"
         return "mdi:check-circle" if self.is_on else "mdi:alert-circle"
 
     @property
     def is_on(self):
+        if self.coordinator.api_poll_idle:
+            return None
         return self.coordinator.last_api_poll_success
+
+    @property
+    def extra_state_attributes(self):
+        if self.coordinator.api_poll_idle:
+            status = "idle"
+        elif self.is_on is None:
+            status = "unknown"
+        else:
+            status = "success" if self.is_on else "error"
+        return {"status": status}
 
 
 class DHLLiveTrackingSensor(DHLParcelEntity, BinarySensorEntity):

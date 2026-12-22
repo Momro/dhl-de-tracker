@@ -59,11 +59,12 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 `tools/mailwatch.py` remains as a standalone CLI for dev/tests (`--config` points to an env file).
 
 ## Entities
-- Button `Mails jetzt prüfen` (integration-wide, only with IMAP configuration)
-- Sensor `DHL Letzte API-Abfrage` — time of the last DHL API poll (UTC)
-- Binary sensor `DHL API-Abfrage erfolgreich` — ON when the last poll succeeded
+- Button `Mails jetzt prüfen` (integration-wide, only with IMAP configuration) — manual fetch even while automation is paused
+- Switch `DHL Automatischer Mailabruf` (only with IMAP configuration) — starts/stops scheduled fetching; the setting is preserved
+- Sensor `DHL Letzte API-Abfrage` — time of the last actual DHL API poll (UTC)
+- Binary sensor `DHL API-Abfrage erfolgreich` — ON for success, OFF for errors, neutral while idle (`status: idle`)
 - Sensor `DHL Letzter Mailabruf` (only with IMAP configuration) — time of the last mail fetch (UTC)
-- Binary sensor `DHL Mailabruf erfolgreich` (only with IMAP configuration) — ON when the last fetch succeeded
+- Binary sensor `DHL Mailabruf erfolgreich` (only with IMAP configuration) — result of the last fetch; neutral while automation is paused (`status: disabled`)
 
 ### Per tracking number
 - Sensor `DHL Status <nr>` — German status text; attributes: statusCode, statusDetailed, events (top 10), product, weight, serviceUrl
@@ -82,6 +83,7 @@ Delivered shipments remain visible for seven days with the final status **“Zug
 - The interval is 10 minutes during an active delivery window, 30 minutes otherwise while out for delivery, and 60 minutes during normal operation. It is automatically extended for multiple shipments; scheduled polling is budgeted at 200 calls/day per entry.
 - Requests using the same API key are at least 5 seconds apart. The counter and last request are stored in Home Assistant and shared by all entries using that key.
 - The configured limit of 250 calls per UTC day is enforced per API key. HTTP 429 responses honor `Retry-After`.
+- When no shipments need to be fetched, the API is not called. The API indicator switches to a neutral idle state instead of reporting an error.
 - Live location and remaining delivery stops are not part of the official Unified API and are therefore not included.
 
 ## Notes

@@ -18,6 +18,8 @@ from .const import (
     CONF_IMAP_PASS,
     CONF_IMAP_MAILBOX,
     CONF_MAIL_SCAN_INTERVAL,
+    CONF_MAIL_SCAN_ENABLED,
+    DEFAULT_MAIL_SCAN_ENABLED,
     DEFAULT_IMAP_PORT,
     DEFAULT_IMAP_MAILBOX,
     DEFAULT_MAIL_SCAN_INTERVAL,
@@ -102,6 +104,9 @@ def _data_from_input(
         CONF_TRACKING_FILE: _text(user_input.get(CONF_TRACKING_FILE)) or DEFAULT_TRACKING_FILE,
         CONF_TRACKING_NUMBERS: _tracking_numbers(user_input.get(CONF_TRACKING_NUMBERS)),
         CONF_MAIL_SCAN_INTERVAL: _mail_scan_interval(user_input, existing),
+        CONF_MAIL_SCAN_ENABLED: existing.get(
+            CONF_MAIL_SCAN_ENABLED, DEFAULT_MAIL_SCAN_ENABLED
+        ),
         CONF_ALLOWED_SENDERS: _text(user_input.get(CONF_ALLOWED_SENDERS)) or DEFAULT_ALLOWED_SENDERS,
     }
     imap_host = _text(user_input.get(CONF_IMAP_HOST))

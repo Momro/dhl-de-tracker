@@ -18,7 +18,9 @@ from .const import (
     UPDATE_INTERVAL_DELIVERY,
     UPDATE_INTERVAL_DELIVERY_WINDOW,
     API_POLLING_DAILY_BUDGET,
+    CONF_MAIL_SCAN_ENABLED,
     CONF_TRACKING_NUMBERS,
+    DEFAULT_MAIL_SCAN_ENABLED,
     DEFAULT_MAIL_SCAN_INTERVAL,
     DELIVERED_RETENTION,
     STATUS_DELIVERED,
@@ -48,6 +50,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         imap_cfg: Optional[Dict[str, Any]] = None,
         allowed_senders: Optional[List[str]] = None,
         mail_scan_interval: int = DEFAULT_MAIL_SCAN_INTERVAL,
+        mail_scan_enabled: bool = DEFAULT_MAIL_SCAN_ENABLED,
         entry=None,
     ):
         """Initialize."""
@@ -65,11 +68,13 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         self._imap_cfg = imap_cfg
         self._allowed_senders = allowed_senders
         self._mail_scan_interval = timedelta(minutes=mail_scan_interval)
+        self._mail_scan_enabled = mail_scan_enabled
         self._mail_scan_lock = asyncio.Lock()
         self._last_mail_scan: Optional[datetime] = None
         self._last_mail_scan_success: Optional[bool] = None
         self._last_api_poll: Optional[datetime] = None
         self._last_api_poll_success: Optional[bool] = None
+        self._api_poll_idle = True
         self._delivered_cleanup: Dict[str, datetime] = {}
 
     @property
@@ -79,6 +84,10 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
     @property
     def mail_scan_interval(self) -> timedelta:
         return self._mail_scan_interval
+
+    @property
+    def mail_scan_enabled(self) -> bool:
+        return self._mail_scan_enabled
 
     @property
     def last_mail_scan(self) -> Optional[datetime]:
@@ -97,8 +106,22 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         return self._last_api_poll_success
 
     @property
+    def api_poll_idle(self) -> bool:
+        return self._api_poll_idle
+
+    @property
     def deleted_numbers(self) -> set[str]:
         return self._deleted_numbers
+
+    async def async_set_mail_scan_enabled(self, enabled: bool) -> None:
+        if self._entry is not None:
+            entry_data = dict(self._entry.data)
+            entry_data[CONF_MAIL_SCAN_ENABLED] = enabled
+            self.hass.config_entries.async_update_entry(
+                self._entry, data=entry_data
+            )
+        self._mail_scan_enabled = enabled
+        self.async_update_listeners()
 
     async def async_scan_mailbox(self, force: bool = False) -> int:
         if not self._imap_cfg:
@@ -107,6 +130,8 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             return 0
 
         async with self._mail_scan_lock:
+            if not self._mail_scan_enabled and not force:
+                return 0
             now = datetime.now(timezone.utc)
             if (
                 not force
@@ -143,6 +168,8 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             return added
 
     async def async_scheduled_mail_poll(self, _now=None) -> None:
+        if not self._mail_scan_enabled:
+            return
         try:
             added = await self.async_scan_mailbox(force=True)
             if added:
@@ -244,23 +271,28 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             if nr in numbers
         }
 
-        self._last_api_poll = now
-        try:
-            shipments = await self.api.async_track_all(numbers_to_fetch)
-        except DHLTrackingRateLimitError as err:
-            self._last_api_poll_success = False
-            self.update_interval = max(
-                UPDATE_INTERVAL_DELIVERY,
-                err.retry_after or UPDATE_INTERVAL_DELIVERY,
-            )
-            raise UpdateFailed(f"DHL API-Limit erreicht: {err}") from err
-        except DHLTrackingAuthError as err:
-            self._last_api_poll_success = False
-            raise UpdateFailed(f"DHL API-Key ungültig: {err}") from err
-        except Exception as err:
-            self._last_api_poll_success = False
-            raise UpdateFailed(f"Fehler bei der DHL API: {err}") from err
-        self._last_api_poll_success = True
+        if numbers_to_fetch:
+            self._api_poll_idle = False
+            self._last_api_poll = now
+            try:
+                shipments = await self.api.async_track_all(numbers_to_fetch)
+            except DHLTrackingRateLimitError as err:
+                self._last_api_poll_success = False
+                self.update_interval = max(
+                    UPDATE_INTERVAL_DELIVERY,
+                    err.retry_after or UPDATE_INTERVAL_DELIVERY,
+                )
+                raise UpdateFailed(f"DHL API-Limit erreicht: {err}") from err
+            except DHLTrackingAuthError as err:
+                self._last_api_poll_success = False
+                raise UpdateFailed(f"DHL API-Key ungültig: {err}") from err
+            except Exception as err:
+                self._last_api_poll_success = False
+                raise UpdateFailed(f"Fehler bei der DHL API: {err}") from err
+            self._last_api_poll_success = True
+        else:
+            self._api_poll_idle = True
+            shipments = {}
 
         for nr, shipment in shipments.items():
             if self._status_code(shipment) == STATUS_DELIVERED:
