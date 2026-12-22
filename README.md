@@ -68,8 +68,12 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 ### Per tracking number
 - Sensor `DHL Status <nr>` — German status text; attributes: statusCode, statusDetailed, events (top 10), product, weight, serviceUrl
 - Sensor `DHL letzter Scan <nr>` — latest event (timestamp, description, location)
+- Sensor `DHL Absender <nr>` — sender name with address attributes (`details.sender`, fallback `details.shipper`)
+- Sensor `DHL Empfänger <nr>` — recipient name with address attributes (`details.receiver`, fallback `details.consignee`)
 - Binary sensor `DHL in Zustellung <nr>` — ON while out for delivery (then 5-minute polling, otherwise 60 min)
 - Button `Paket löschen <nr>` (delete parcel)
+
+Names and addresses appear when provided by the DHL API for the respective service; otherwise the sensor value remains unknown.
 
 Delivered shipments are automatically hidden after 7 days.
 

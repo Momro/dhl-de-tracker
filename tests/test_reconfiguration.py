@@ -825,6 +825,8 @@ class EntityUniqueIdTests(unittest.TestCase):
         entities = [
             sensor.DHLStatusSensor(instance, "123", "entry-1"),
             sensor.DHLLastEventSensor(instance, "123", "entry-1"),
+            sensor.DHLSenderSensor(instance, "123", "entry-1"),
+            sensor.DHLReceiverSensor(instance, "123", "entry-1"),
             binary_sensor.DHLLiveTrackingSensor(instance, "123", "entry-1"),
             button.DHLDeleteButton(instance, "123", "entry-1"),
         ]
@@ -833,6 +835,8 @@ class EntityUniqueIdTests(unittest.TestCase):
             [
                 "entry-1_123_status",
                 "entry-1_123_last_event",
+                "entry-1_123_sender",
+                "entry-1_123_receiver",
                 "entry-1_123_live",
                 "entry-1_123_delete",
             ],
@@ -845,6 +849,87 @@ class EntityUniqueIdTests(unittest.TestCase):
         self.assertNotEqual(first.unique_id, second.unique_id)
         self.assertNotEqual(
             first.device_info["identifiers"], second.device_info["identifiers"]
+        )
+
+
+class PartySensorTests(unittest.IsolatedAsyncioTestCase):
+    def make_coordinator(self, details):
+        return types.SimpleNamespace(data={"123": {"details": details}})
+
+    def test_sender_and_receiver_show_names_and_addresses(self):
+        instance = self.make_coordinator({
+            "sender": {
+                "@type": "Company",
+                "name": "Alice Example",
+                "organizationName": "Example Shop",
+                "address": {
+                    "streetAddress": "Hauptstraße 1",
+                    "postalCode": "10115",
+                    "addressLocality": "Berlin",
+                    "countryCode": "DEU",
+                },
+            },
+            "receiver": {
+                "@type": "Person",
+                "givenName": "Max",
+                "familyName": "Mustermann",
+                "address": {"addressLocality": "Hamburg"},
+            },
+        })
+        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
+        receiver = sensor.DHLReceiverSensor(instance, "123", "entry-1")
+
+        self.assertEqual(sender.name, "DHL Absender 123")
+        self.assertEqual(sender.native_value, "Example Shop (Alice Example)")
+        self.assertEqual(sender.extra_state_attributes["street_address"], "Hauptstraße 1")
+        self.assertEqual(sender.extra_state_attributes["postal_code"], "10115")
+        self.assertEqual(sender.extra_state_attributes["city"], "Berlin")
+        self.assertEqual(receiver.name, "DHL Empfänger 123")
+        self.assertEqual(receiver.native_value, "Max Mustermann")
+        self.assertEqual(receiver.extra_state_attributes["city"], "Hamburg")
+
+    def test_shipper_and_consignee_are_fallbacks(self):
+        instance = self.make_coordinator({
+            "shipper": {"name": "Example Shop"},
+            "consignee": {"organizationName": "Empfänger GmbH"},
+        })
+        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
+        receiver = sensor.DHLReceiverSensor(instance, "123", "entry-1")
+
+        self.assertEqual(sender.native_value, "Example Shop")
+        self.assertEqual(receiver.native_value, "Empfänger GmbH")
+
+    def test_missing_party_data_is_unknown(self):
+        instance = self.make_coordinator({})
+        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
+
+        self.assertIsNone(sender.native_value)
+        self.assertEqual(sender.extra_state_attributes, {})
+
+    async def test_setup_adds_exactly_two_party_entities_per_shipment(self):
+        instance = types.SimpleNamespace(
+            data={"123": {"details": {}}},
+            imap_configured=False,
+            async_add_listener=lambda listener: lambda: None,
+        )
+        entry = types.SimpleNamespace(
+            entry_id="entry-1",
+            title="DHL Tracking",
+            async_on_unload=Mock(),
+        )
+        hass = types.SimpleNamespace(data={const.DOMAIN: {"entry-1": instance}})
+        added = []
+
+        await sensor.async_setup_entry(hass, entry, added.extend)
+
+        self.assertEqual(len(added), 5)
+        self.assertEqual(
+            sum(isinstance(entity, sensor.DHLSenderSensor) for entity in added),
+            1,
+        )
+        self.assertEqual(
+            sum(isinstance(entity, sensor.DHLReceiverSensor) for entity in added),
+            1,
         )
 
 
