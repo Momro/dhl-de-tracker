@@ -5,7 +5,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, STATUS_DELIVERED
 from .coordinator import DHLTrackingDataUpdateCoordinator
 from .delivery_window import format_delivery_window, get_delivery_window
 from .entity_helpers import track_shipment_entities
@@ -255,6 +255,8 @@ class DHLStatusSensor(DHLParcelEntity, SensorEntity):
     @property
     def native_value(self):
         st = self.parcel_data.get("status", {})
+        if (st.get("statusCode") or "").lower() == STATUS_DELIVERED:
+            return "Zugestellt"
         return st.get("description") or st.get("status") or "unbekannt"
 
     @property

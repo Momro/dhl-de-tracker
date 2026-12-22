@@ -37,6 +37,5 @@ API_REQUEST_INTERVAL = timedelta(seconds=5)
 API_DAILY_CALL_LIMIT = 250
 API_POLLING_DAILY_BUDGET = 200
 API_RATE_LIMITERS_KEY = f"{DOMAIN}_rate_limiters"
-DELIVERED_RETENTION = timedelta(days=7)
 
 STATUS_DELIVERED = "delivered"  # statusCode der Unified API (lowercase)

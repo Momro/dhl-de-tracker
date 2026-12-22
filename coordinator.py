@@ -7,6 +7,7 @@ from math import ceil
 from typing import Any, Dict, List, Optional
 
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.core import HomeAssistant
 
@@ -17,8 +18,8 @@ from .const import (
     UPDATE_INTERVAL_DELIVERY,
     UPDATE_INTERVAL_DELIVERY_WINDOW,
     API_POLLING_DAILY_BUDGET,
+    CONF_TRACKING_NUMBERS,
     DEFAULT_MAIL_SCAN_INTERVAL,
-    DELIVERED_RETENTION,
     STATUS_DELIVERED,
 )
 from .api import (
@@ -46,6 +47,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         imap_cfg: Optional[Dict[str, Any]] = None,
         allowed_senders: Optional[List[str]] = None,
         mail_scan_interval: int = DEFAULT_MAIL_SCAN_INTERVAL,
+        entry=None,
     ):
         """Initialize."""
         super().__init__(
@@ -56,7 +58,9 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         )
         self.api = api
         self.tracking_file = tracking_file
+        self._entry = entry
         self._tracking_numbers = tracking_numbers or []
+        self._deleted_numbers: set[str] = set()
         self._imap_cfg = imap_cfg
         self._allowed_senders = allowed_senders
         self._mail_scan_interval = timedelta(minutes=mail_scan_interval)
@@ -65,7 +69,7 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         self._last_mail_scan_success: Optional[bool] = None
         self._last_api_poll: Optional[datetime] = None
         self._last_api_poll_success: Optional[bool] = None
-        self._delivered_cleanup: Dict[str, datetime] = {}
+        self._delivered_numbers: set[str] = set()
 
     @property
     def imap_configured(self) -> bool:
@@ -90,6 +94,10 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
     @property
     def last_api_poll_success(self) -> Optional[bool]:
         return self._last_api_poll_success
+
+    @property
+    def deleted_numbers(self) -> set[str]:
+        return self._deleted_numbers
 
     async def async_scan_mailbox(self, force: bool = False) -> int:
         if not self._imap_cfg:
@@ -155,7 +163,11 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             self._ensure_tracking_file()
         except Exception as err:
             LOGGER.error("Tracking-Datei %s nicht lesbar: %s", self.tracking_file, err)
-        return list(dict.fromkeys(numbers))
+        numbers = list(dict.fromkeys(numbers))
+        deleted_numbers = getattr(self, "_deleted_numbers", None)
+        if deleted_numbers is not None:
+            deleted_numbers.difference_update(numbers)
+        return numbers
 
     def _ensure_tracking_file(self) -> None:
         """Legt eine leere Tracking-Datei an, falls sie noch nicht existiert.
@@ -219,17 +231,12 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         kept: Dict[str, Dict[str, Any]] = {}
         numbers_to_fetch = []
         for nr in numbers:
-            delivered_at = self._delivered_cleanup.get(nr)
-            if delivered_at is not None:
-                if now - delivered_at <= DELIVERED_RETENTION and nr in previous:
+            if nr in self._delivered_numbers:
+                if nr in previous:
                     kept[nr] = previous[nr]
                 continue
             numbers_to_fetch.append(nr)
-        self._delivered_cleanup = {
-            nr: timestamp
-            for nr, timestamp in self._delivered_cleanup.items()
-            if nr in numbers
-        }
+        self._delivered_numbers.intersection_update(numbers)
 
         self._last_api_poll = now
         try:
@@ -251,9 +258,9 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
 
         for nr, shipment in shipments.items():
             if self._status_code(shipment) == STATUS_DELIVERED:
-                self._delivered_cleanup.setdefault(nr, now)
+                self._delivered_numbers.add(nr)
             else:
-                self._delivered_cleanup.pop(nr, None)
+                self._delivered_numbers.discard(nr)
             kept[nr] = shipment
 
         self.update_interval = self._polling_interval(
@@ -261,10 +268,59 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         )
         return kept
 
+    def _remove_from_tracking_file(self, shipment_number: str) -> None:
+        try:
+            with open(self.tracking_file, encoding="utf-8") as file:
+                data = json.load(file)
+        except FileNotFoundError:
+            return
+        shipments = data.get("shipments") or {}
+        if shipment_number not in shipments:
+            return
+        del shipments[shipment_number]
+        data["updated"] = datetime.now(timezone.utc).isoformat()
+        temporary_file = self.tracking_file + ".tmp"
+        with open(temporary_file, "w", encoding="utf-8") as file:
+            json.dump(data, file, indent=2, ensure_ascii=False)
+        os.replace(temporary_file, self.tracking_file)
+
+    def _remove_registry_entries(self, shipment_number: str) -> None:
+        if self._entry is None:
+            return
+        entity_registry = er.async_get(self.hass)
+        prefix = f"{self._entry.entry_id}_{shipment_number}_"
+        for entity in er.async_entries_for_config_entry(
+            entity_registry, self._entry.entry_id
+        ):
+            if entity.unique_id.startswith(prefix):
+                entity_registry.async_remove(entity.entity_id)
+        device_registry = dr.async_get(self.hass)
+        device = device_registry.async_get_device(
+            identifiers={(DOMAIN, f"{self._entry.entry_id}_{shipment_number}")}
+        )
+        if device is not None:
+            device_registry.async_remove_device(device.id)
+
     async def async_delete_parcel(self, shipment_number: str):
-        """Manually delete a parcel from the current view."""
-        if shipment_number in (self.data or {}):
-            data = dict(self.data)
-            del data[shipment_number]
-            self.async_set_updated_data(data)
-            LOGGER.info("Parcel %s manually deleted", shipment_number)
+        await self.hass.async_add_executor_job(
+            partial(self._remove_from_tracking_file, shipment_number)
+        )
+        if self._entry is not None and shipment_number in self._tracking_numbers:
+            tracking_numbers = [
+                number
+                for number in self._tracking_numbers
+                if number != shipment_number
+            ]
+            entry_data = dict(self._entry.data)
+            entry_data[CONF_TRACKING_NUMBERS] = tracking_numbers
+            self.hass.config_entries.async_update_entry(
+                self._entry, data=entry_data
+            )
+            self._tracking_numbers = tracking_numbers
+        self._delivered_numbers.discard(shipment_number)
+        self._deleted_numbers.add(shipment_number)
+        self._remove_registry_entries(shipment_number)
+        data = dict(self.data or {})
+        data.pop(shipment_number, None)
+        self.async_set_updated_data(data)
+        LOGGER.info("Parcel %s manually deleted", shipment_number)

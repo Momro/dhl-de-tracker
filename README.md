@@ -72,17 +72,16 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 - Sensor `DHL Empfänger <nr>` — recipient name with address attributes (`details.receiver`, fallback `details.consignee`)
 - Sensor `DHL Lieferzeitfenster <nr>` — formatted window from `estimatedDeliveryTimeFrame`, with raw values and remark as attributes; no additional API calls
 - Binary sensor `DHL in Zustellung <nr>` — ON while out for delivery
-- Button `Paket löschen <nr>` (delete parcel)
+- Button `Paket löschen <nr>` — removes the number from configuration/tracking file as well as all entities and the shipment device
 
 Names and addresses appear when provided by the DHL API for the respective service; otherwise the sensor value remains unknown.
 
-Delivered shipments are automatically hidden after 7 days.
+Delivered shipments remain visible with the final status **“Zugestellt”** and are not fetched again. **“Paket löschen”** removes them completely.
 
 ## API limits and polling
 - The interval is 10 minutes during an active delivery window, 30 minutes otherwise while out for delivery, and 60 minutes during normal operation. It is automatically extended for multiple shipments; scheduled polling is budgeted at 200 calls/day per entry.
 - Requests using the same API key are at least 5 seconds apart. The counter and last request are stored in Home Assistant and shared by all entries using that key.
 - The configured limit of 250 calls per UTC day is enforced per API key. HTTP 429 responses honor `Retry-After`.
-- Delivered shipments are not fetched again; their last state remains visible for the existing 7-day retention period.
 - Live location and remaining delivery stops are not part of the official Unified API and are therefore not included.
 
 ## Notes
