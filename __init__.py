@@ -1,3 +1,5 @@
+import hashlib
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
@@ -5,7 +7,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
 
-from .api import DHLTrackingApi
+from .api import DHLTrackingApi, DHLTrackingApiRateLimiter
 from .const import (
     DOMAIN,
     LOGGER,
@@ -24,10 +26,19 @@ from .const import (
     DEFAULT_MAIL_SCAN_INTERVAL,
     CONF_ALLOWED_SENDERS,
     DEFAULT_ALLOWED_SENDERS,
+    API_RATE_LIMITERS_KEY,
 )
 from .coordinator import DHLTrackingDataUpdateCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+
+
+def _get_rate_limiter(hass: HomeAssistant, api_key: str) -> DHLTrackingApiRateLimiter:
+    digest = hashlib.sha256(api_key.encode()).hexdigest()
+    limiters = hass.data.setdefault(API_RATE_LIMITERS_KEY, {})
+    if digest not in limiters:
+        limiters[digest] = DHLTrackingApiRateLimiter(hass, digest)
+    return limiters[digest]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -39,7 +50,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up DHL Tracking from a config entry."""
     session = async_get_clientsession(hass)
-    api = DHLTrackingApi(entry.data[CONF_API_KEY], session)
+    api_key = entry.data[CONF_API_KEY]
+    api = DHLTrackingApi(
+        api_key,
+        session,
+        rate_limiter=_get_rate_limiter(hass, api_key),
+    )
     imap_cfg = None
     if entry.data.get(CONF_IMAP_HOST):
         imap_cfg = {

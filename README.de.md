@@ -70,12 +70,20 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 - Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
 - Sensor `DHL Absender <nr>` — Name des Absenders mit Adressattributen (`details.sender`, Fallback `details.shipper`)
 - Sensor `DHL Empfänger <nr>` — Name des Empfängers mit Adressattributen (`details.receiver`, Fallback `details.consignee`)
-- Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung (dann 5-Minuten-Polling, sonst 60 Min)
+- Sensor `DHL Lieferzeitfenster <nr>` — formatiertes Zeitfenster aus `estimatedDeliveryTimeFrame`, mit Rohwerten und Bemerkung als Attributen; ohne zusätzliche API-Aufrufe
+- Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung
 - Button `Paket löschen <nr>`
 
 Namen und Adressen erscheinen, sofern die DHL-API sie für den jeweiligen Dienst bereitstellt; andernfalls bleibt der Sensorwert unbekannt.
 
 Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
+
+## API-Limit und Polling
+- Innerhalb eines aktiven Lieferzeitfensters beträgt das Intervall 10 Minuten, sonst während der Zustellung 30 Minuten und im Normalbetrieb 60 Minuten. Bei mehreren Sendungen wird es automatisch verlängert; das planmäßige Polling ist auf 200 Aufrufe/Tag pro Eintrag ausgelegt.
+- Anfragen an denselben API-Key haben mindestens 5 Sekunden Abstand. Zähler und letzter Request werden in Home Assistant gespeichert und von allen Einträgen mit demselben Key geteilt.
+- Das hinterlegte Limit von 250 Aufrufen pro UTC-Tag wird pro API-Key geteilt durchgesetzt. Bei HTTP 429 wird `Retry-After` berücksichtigt.
+- Zugestellte Sendungen werden nicht erneut abgefragt; ihr letzter Stand bleibt für die bisherigen 7 Tage sichtbar.
+- Live-Standort und restliche Zustellstopps sind nicht Teil der offiziellen Unified API und daher nicht enthalten.
 
 ## Hinweise
 - **Update auf 2.0.0:** Entitäten-Unique-IDs enthalten jetzt die Eintrags-ID. Bestehende

@@ -205,6 +205,58 @@ selector.SelectSelector = SelectSelector
 selector.SelectSelectorConfig = SelectSelectorConfig
 selector.SelectSelectorMode = SelectSelectorMode
 helpers.selector = selector
+
+aiohttp = types.ModuleType("aiohttp")
+aiohttp.ClientSession = object
+
+
+class ClientTimeout:
+    def __init__(self, total):
+        self.total = total
+
+
+aiohttp.ClientTimeout = ClientTimeout
+sys.modules["aiohttp"] = aiohttp
+
+storage = types.ModuleType("homeassistant.helpers.storage")
+
+
+class Store:
+    def __init__(self, hass, version, key):
+        self.hass = hass
+        self.version = version
+        self.key = key
+        self.data = None
+
+    async def async_load(self):
+        return self.data
+
+    async def async_save(self, data):
+        self.data = data
+
+
+storage.Store = Store
+helpers.storage = storage
+
+util = types.ModuleType("homeassistant.util")
+dt_util = types.ModuleType("homeassistant.util.dt")
+
+
+def _parse_datetime(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+dt_util.parse_datetime = _parse_datetime
+dt_util.get_default_time_zone = lambda: timezone.utc
+dt_util.as_local = lambda value: value.astimezone(timezone.utc)
+util.dt = dt_util
+homeassistant.util = util
+
 sys.modules.update({
     "homeassistant": homeassistant,
     "homeassistant.config_entries": config_entries,
@@ -213,8 +265,11 @@ sys.modules.update({
     "homeassistant.exceptions": exceptions,
     "homeassistant.helpers": helpers,
     "homeassistant.helpers.aiohttp_client": aiohttp_client,
+    "homeassistant.helpers.storage": storage,
     "homeassistant.helpers.typing": ha_typing,
     "homeassistant.helpers.selector": selector,
+    "homeassistant.util": util,
+    "homeassistant.util.dt": dt_util,
     "homeassistant.helpers.event": event,
     "homeassistant.helpers.entity_platform": entity_platform,
     "homeassistant.helpers.update_coordinator": update_coordinator,
@@ -233,6 +288,16 @@ config_flow = importlib.import_module(f"{PACKAGE}.config_flow")
 api = types.ModuleType(f"{PACKAGE}.api")
 api.DHLTrackingApi = type("DHLTrackingApi", (), {})
 api.DHLTrackingAuthError = type("DHLTrackingAuthError", (Exception,), {})
+
+
+class ApiRateLimitError(Exception):
+    def __init__(self, message, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+api.DHLTrackingRateLimitError = ApiRateLimitError
+api.DHLTrackingApiRateLimiter = Mock()
 sys.modules[f"{PACKAGE}.api"] = api
 mailscan = types.ModuleType(f"{PACKAGE}.mailscan")
 mailscan.fetch_new_numbers = Mock()
@@ -240,9 +305,16 @@ mailscan.merge_into_json = Mock()
 sys.modules[f"{PACKAGE}.mailscan"] = mailscan
 coordinator = importlib.import_module(f"{PACKAGE}.coordinator")
 entity_helpers = importlib.import_module(f"{PACKAGE}.entity_helpers")
+delivery_window = importlib.import_module(f"{PACKAGE}.delivery_window")
 sensor = importlib.import_module(f"{PACKAGE}.sensor")
 binary_sensor = importlib.import_module(f"{PACKAGE}.binary_sensor")
 button = importlib.import_module(f"{PACKAGE}.button")
+real_api_spec = importlib.util.spec_from_file_location(
+    f"{PACKAGE}.real_api", ROOT / "api.py"
+)
+real_api = importlib.util.module_from_spec(real_api_spec)
+sys.modules[f"{PACKAGE}.real_api"] = real_api
+real_api_spec.loader.exec_module(real_api)
 setup_spec = importlib.util.spec_from_file_location(PACKAGE, ROOT / "__init__.py")
 setup = importlib.util.module_from_spec(setup_spec)
 sys.modules[PACKAGE] = setup
@@ -710,6 +782,58 @@ class CoordinatorTests(unittest.TestCase):
             self.assertEqual(instance._read_tracking_numbers(), [])
 
 
+class PollingIntervalTests(unittest.TestCase):
+    def setUp(self):
+        self.instance = object.__new__(coordinator.DHLTrackingDataUpdateCoordinator)
+        self.now = datetime(2026, 12, 22, 13, 30, tzinfo=timezone.utc)
+
+    def shipment(self, status="out-for-delivery", with_window=True):
+        shipment = {"status": {"statusCode": status}}
+        if with_window:
+            shipment["estimatedDeliveryTimeFrame"] = {
+                "estimatedFrom": "2026-12-22T13:00:00+00:00",
+                "estimatedThrough": "2026-12-22T14:00:00+00:00",
+            }
+        return shipment
+
+    def test_active_window_uses_ten_minutes_for_one_shipment(self):
+        interval = self.instance._polling_interval(
+            1, {"123": self.shipment()}, self.now
+        )
+        self.assertEqual(interval, timedelta(minutes=10))
+
+    def test_window_interval_grows_with_shipment_count(self):
+        interval = self.instance._polling_interval(
+            2,
+            {"123": self.shipment(), "456": self.shipment()},
+            self.now,
+        )
+        self.assertEqual(interval, timedelta(minutes=15))
+
+    def test_out_for_delivery_without_current_window_uses_30_minutes(self):
+        interval = self.instance._polling_interval(
+            1, {"123": self.shipment(with_window=False)}, self.now
+        )
+        self.assertEqual(interval, timedelta(minutes=30))
+
+    def test_normal_polling_also_respects_daily_budget(self):
+        shipments = {"123": self.shipment(status="transit", with_window=False)}
+        self.assertEqual(
+            self.instance._polling_interval(1, shipments, self.now),
+            timedelta(minutes=60),
+        )
+        self.assertEqual(
+            self.instance._polling_interval(10, shipments, self.now),
+            timedelta(minutes=72),
+        )
+
+    def test_delivered_shipment_does_not_trigger_window_polling(self):
+        interval = self.instance._polling_interval(
+            1, {"123": self.shipment(status="delivered")}, self.now
+        )
+        self.assertEqual(interval, timedelta(minutes=60))
+
+
 class MailPollingTests(unittest.IsolatedAsyncioTestCase):
     def make_coordinator(self, interval=15):
         hass = types.SimpleNamespace()
@@ -827,6 +951,7 @@ class EntityUniqueIdTests(unittest.TestCase):
             sensor.DHLLastEventSensor(instance, "123", "entry-1"),
             sensor.DHLSenderSensor(instance, "123", "entry-1"),
             sensor.DHLReceiverSensor(instance, "123", "entry-1"),
+            sensor.DHLDeliveryWindowSensor(instance, "123", "entry-1"),
             binary_sensor.DHLLiveTrackingSensor(instance, "123", "entry-1"),
             button.DHLDeleteButton(instance, "123", "entry-1"),
         ]
@@ -837,6 +962,7 @@ class EntityUniqueIdTests(unittest.TestCase):
                 "entry-1_123_last_event",
                 "entry-1_123_sender",
                 "entry-1_123_receiver",
+                "entry-1_123_delivery_window",
                 "entry-1_123_live",
                 "entry-1_123_delete",
             ],
@@ -922,7 +1048,7 @@ class PartySensorTests(unittest.IsolatedAsyncioTestCase):
 
         await sensor.async_setup_entry(hass, entry, added.extend)
 
-        self.assertEqual(len(added), 5)
+        self.assertEqual(len(added), 6)
         self.assertEqual(
             sum(isinstance(entity, sensor.DHLSenderSensor) for entity in added),
             1,
@@ -931,6 +1057,56 @@ class PartySensorTests(unittest.IsolatedAsyncioTestCase):
             sum(isinstance(entity, sensor.DHLReceiverSensor) for entity in added),
             1,
         )
+        self.assertEqual(
+            sum(
+                isinstance(entity, sensor.DHLDeliveryWindowSensor)
+                for entity in added
+            ),
+            1,
+        )
+
+
+class DeliveryWindowTests(unittest.TestCase):
+    def make_sensor(self, shipment):
+        instance = types.SimpleNamespace(data={"123": shipment})
+        return sensor.DHLDeliveryWindowSensor(instance, "123", "entry-1")
+
+    def test_formats_window_and_exposes_raw_values(self):
+        entity = self.make_sensor({
+            "estimatedDeliveryTimeFrame": {
+                "estimatedFrom": "2026-12-22T13:25:00+00:00",
+                "estimatedThrough": "2026-12-22T14:55:00+00:00",
+            },
+            "estimatedTimeOfDeliveryRemark": "Heute zwischen 13:25 und 14:55 Uhr",
+        })
+
+        self.assertEqual(entity.native_value, "22.12.2026, 13:25 - 14:55")
+        self.assertEqual(
+            entity.extra_state_attributes["estimated_from"],
+            "2026-12-22T13:25:00+00:00",
+        )
+        self.assertEqual(
+            entity.extra_state_attributes["estimated_through"],
+            "2026-12-22T14:55:00+00:00",
+        )
+
+    def test_single_estimated_delivery_time_is_supported(self):
+        entity = self.make_sensor({
+            "estimatedTimeOfDelivery": "2026-12-22T16:30:00+00:00",
+        })
+
+        self.assertEqual(entity.native_value, "22.12.2026, 16:30")
+        self.assertIsNone(entity.extra_state_attributes["estimated_through"])
+
+    def test_remark_is_fallback_and_missing_window_is_unknown(self):
+        remark = self.make_sensor({
+            "estimatedTimeOfDeliveryRemark": "Zustellung voraussichtlich heute",
+        })
+        missing = self.make_sensor({})
+
+        self.assertEqual(remark.native_value, "Zustellung voraussichtlich heute")
+        self.assertIsNone(missing.native_value)
+        self.assertEqual(missing.extra_state_attributes, {})
 
 
 class EntityHelperTests(unittest.TestCase):
@@ -959,6 +1135,25 @@ class EntityHelperTests(unittest.TestCase):
 
 
 class SetupTests(unittest.IsolatedAsyncioTestCase):
+    def test_rate_limiter_is_shared_per_api_key(self):
+        hass = types.SimpleNamespace(data={})
+        with patch.object(
+            setup,
+            "DHLTrackingApiRateLimiter",
+            side_effect=lambda hass, key: object(),
+        ) as constructor:
+            first = setup._get_rate_limiter(hass, "secret-key")
+            second = setup._get_rate_limiter(hass, "secret-key")
+            other = setup._get_rate_limiter(hass, "other-key")
+
+        self.assertIs(first, second)
+        self.assertIsNot(first, other)
+        self.assertEqual(constructor.call_count, 2)
+        keys = hass.data[const.API_RATE_LIMITERS_KEY]
+        self.assertEqual(len(keys), 2)
+        self.assertTrue(all(len(key) == 64 for key in keys))
+        self.assertNotIn("secret-key", keys)
+
     async def test_setup_maps_imap_config_and_registers_timer(self):
         created = []
 
@@ -1025,18 +1220,122 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         entry.async_on_unload.assert_called_once_with(unsubscribe)
 
 
+class FakeResponse:
+    def __init__(self, status, headers=None, payload=None):
+        self.status = status
+        self.headers = headers or {}
+        self.payload = payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return None
+
+    async def text(self):
+        return ""
+
+    async def json(self):
+        return self.payload
+
+
+class ApiRateLimiterTests(unittest.IsolatedAsyncioTestCase):
+    def make_limiter(self, now):
+        limiter = real_api.DHLTrackingApiRateLimiter()
+        limiter._loaded = True
+        limiter._day = now.date().isoformat()
+        return limiter
+
+    async def test_requests_are_spaced_by_five_seconds(self):
+        now = datetime(2026, 12, 22, 14, 0, tzinfo=timezone.utc)
+        limiter = self.make_limiter(now)
+        limiter._last_request = now - timedelta(seconds=2)
+
+        with patch.object(real_api, "_utcnow", return_value=now), patch.object(
+            real_api.asyncio, "sleep", new=AsyncMock()
+        ) as sleep:
+            await limiter.async_acquire()
+
+        sleep.assert_awaited_once()
+        self.assertAlmostEqual(sleep.await_args.args[0], 3)
+
+    async def test_daily_limit_blocks_request_until_utc_reset(self):
+        now = datetime(2026, 12, 22, 14, 0, tzinfo=timezone.utc)
+        limiter = self.make_limiter(now)
+        limiter._count = const.API_DAILY_CALL_LIMIT
+
+        with patch.object(real_api, "_utcnow", return_value=now):
+            with self.assertRaises(real_api.DHLTrackingRateLimitError) as ctx:
+                await limiter.async_acquire()
+
+        self.assertEqual(ctx.exception.retry_after, timedelta(hours=10))
+
+    async def test_persisted_state_is_loaded_and_updated(self):
+        now = datetime(2026, 12, 22, 14, 0, tzinfo=timezone.utc)
+        limiter = real_api.DHLTrackingApiRateLimiter()
+        limiter._store = types.SimpleNamespace(
+            async_load=AsyncMock(return_value={
+                "day": now.date().isoformat(),
+                "count": 7,
+                "last_request": (now - timedelta(seconds=10)).isoformat(),
+            }),
+            async_save=AsyncMock(),
+        )
+
+        with patch.object(real_api, "_utcnow", return_value=now):
+            await limiter.async_acquire()
+
+        self.assertEqual(limiter._count, 8)
+        saved = limiter._store.async_save.await_args.args[0]
+        self.assertEqual(saved["day"], now.date().isoformat())
+        self.assertEqual(saved["count"], 8)
+        self.assertEqual(saved["last_request"], now.isoformat())
+
+
+class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_http_429_preserves_retry_after(self):
+        limiter = types.SimpleNamespace(async_acquire=AsyncMock())
+        session = types.SimpleNamespace(
+            get=Mock(return_value=FakeResponse(429, {"Retry-After": "120"}))
+        )
+        client = real_api.DHLTrackingApi(
+            "key", session, rate_limiter=limiter
+        )
+
+        with self.assertRaises(real_api.DHLTrackingRateLimitError) as ctx:
+            await client.async_track("123")
+
+        self.assertEqual(ctx.exception.retry_after, timedelta(seconds=120))
+        limiter.async_acquire.assert_awaited_once()
+
+    async def test_rate_limit_stops_remaining_batch(self):
+        client = real_api.DHLTrackingApi(
+            "key",
+            types.SimpleNamespace(),
+            rate_limiter=types.SimpleNamespace(async_acquire=AsyncMock()),
+        )
+        client.async_track = AsyncMock(
+            side_effect=real_api.DHLTrackingRateLimitError("limit")
+        )
+
+        with self.assertRaises(real_api.DHLTrackingRateLimitError):
+            await client.async_track_all(["123", "456"])
+
+        self.assertEqual(client.async_track.await_count, 1)
+
+
 class FakeHass:
     async def async_add_executor_job(self, func, *args):
         return func(*args)
 
 
 class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
-    def make_coordinator(self, tmpdir, imap_cfg=None, fake_api=None):
+    def make_coordinator(self, tmpdir, imap_cfg=None, fake_api=None, numbers=None):
         return coordinator.DHLTrackingDataUpdateCoordinator(
             FakeHass(),
             fake_api or types.SimpleNamespace(async_track_all=AsyncMock(return_value={})),
             str(Path(tmpdir) / "tracking.json"),
-            tracking_numbers=[],
+            tracking_numbers=numbers or [],
             imap_cfg=imap_cfg,
             allowed_senders=["@dhl.de"],
         )
@@ -1071,6 +1370,67 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(update_coordinator.UpdateFailed):
                 await coord._async_update_data()
             self.assertFalse(coord.last_api_poll_success)
+
+    async def test_rate_limit_failure_backs_off(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(
+                    side_effect=api.DHLTrackingRateLimitError(
+                        "limit", timedelta(hours=2)
+                    )
+                )
+            )
+            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+
+            with self.assertRaises(update_coordinator.UpdateFailed):
+                await coord._async_update_data()
+
+            self.assertFalse(coord.last_api_poll_success)
+            self.assertEqual(coord.update_interval, timedelta(hours=2))
+
+    async def test_delivered_shipment_is_not_fetched_again(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            shipment = {"status": {"statusCode": "delivered"}}
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(side_effect=[{"123": shipment}, {}])
+            )
+            coord = self.make_coordinator(
+                tmpdir, fake_api=fake_api, numbers=["123"]
+            )
+
+            first = await coord._async_update_data()
+            coord.data = first
+            second = await coord._async_update_data()
+
+            self.assertEqual(second, first)
+            self.assertEqual(fake_api.async_track_all.await_count, 2)
+            self.assertEqual(
+                fake_api.async_track_all.call_args_list[0].args[0], ["123"]
+            )
+            self.assertEqual(
+                fake_api.async_track_all.call_args_list[1].args[0], []
+            )
+
+    async def test_delivered_shipment_expires_without_new_fetch(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            shipment = {"status": {"statusCode": "delivered"}}
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(return_value={})
+            )
+            coord = self.make_coordinator(
+                tmpdir, fake_api=fake_api, numbers=["123"]
+            )
+            coord.data = {"123": shipment}
+            coord._delivered_cleanup = {
+                "123": datetime.now(timezone.utc)
+                - const.DELIVERED_RETENTION
+                - timedelta(seconds=1)
+            }
+
+            result = await coord._async_update_data()
+
+            self.assertEqual(result, {})
+            fake_api.async_track_all.assert_awaited_once_with([])
 
     async def test_mail_scan_success_is_tracked_and_notifies_listeners(self):
         with tempfile.TemporaryDirectory() as tmpdir:

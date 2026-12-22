@@ -31,6 +31,12 @@ CONF_ALLOWED_SENDERS = "allowed_senders"
 DEFAULT_ALLOWED_SENDERS = "@dhl.de"
 
 UPDATE_INTERVAL_NORMAL = timedelta(minutes=60)
-UPDATE_INTERVAL_DELIVERY = timedelta(minutes=5)
+UPDATE_INTERVAL_DELIVERY = timedelta(minutes=30)
+UPDATE_INTERVAL_DELIVERY_WINDOW = timedelta(minutes=10)
+API_REQUEST_INTERVAL = timedelta(seconds=5)
+API_DAILY_CALL_LIMIT = 250
+API_POLLING_DAILY_BUDGET = 200
+API_RATE_LIMITERS_KEY = f"{DOMAIN}_rate_limiters"
+DELIVERED_RETENTION = timedelta(days=7)
 
 STATUS_DELIVERED = "delivered"  # statusCode der Unified API (lowercase)
