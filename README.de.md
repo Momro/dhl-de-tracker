@@ -68,8 +68,12 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 ### Pro Sendungsnummer
 - Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
 - Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
+- Sensor `DHL Absender <nr>` — Name des Absenders mit Adressattributen (`details.sender`, Fallback `details.shipper`)
+- Sensor `DHL Empfänger <nr>` — Name des Empfängers mit Adressattributen (`details.receiver`, Fallback `details.consignee`)
 - Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung (dann 5-Minuten-Polling, sonst 60 Min)
 - Button `Paket löschen <nr>`
+
+Namen und Adressen erscheinen, sofern die DHL-API sie für den jeweiligen Dienst bereitstellt; andernfalls bleibt der Sensorwert unbekannt.
 
 Zugestellte Sendungen werden nach 7 Tagen automatisch ausgeblendet.
 
