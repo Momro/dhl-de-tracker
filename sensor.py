@@ -207,6 +207,9 @@ class DHLDeliveryWindowSensor(DHLParcelEntity, SensorEntity):
 
     @property
     def native_value(self):
+        status = self.parcel_data.get("status", {}) or {}
+        if (status.get("statusCode") or "").lower() == STATUS_DELIVERED:
+            return "Zugestellt"
         return format_delivery_window(self.parcel_data)
 
     @property
