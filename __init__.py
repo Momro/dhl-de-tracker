@@ -3,6 +3,7 @@ import hashlib
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType
@@ -63,7 +64,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         api_key,
         session,
         rate_limiter=_get_rate_limiter(hass, api_key),
-        recipient_postal_code=entry.data.get(CONF_RECIPIENT_POSTAL_CODE) or None,
     )
     imap_cfg = None
     if entry.data.get(CONF_IMAP_HOST):
@@ -127,8 +127,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return unload_ok
 
 
+def _remove_legacy_party_entities(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if entity.unique_id.endswith(("_sender", "_receiver")):
+            registry.async_remove(entity.entity_id)
+
+
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """v1 (OAuth-Scraping) -> v2 (Unified API) -> v3 (+ optionaler IMAP-Scan)."""
+    """Migriert historische Config-Entries auf die aktuelle Version."""
     if entry.version == 1:
         data = {
             k: v for k, v in entry.data.items() if k in (CONF_API_KEY, CONF_TRACKING_FILE)
@@ -145,4 +152,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         data.setdefault(CONF_ALLOWED_SENDERS, DEFAULT_ALLOWED_SENDERS)
         hass.config_entries.async_update_entry(entry, data=data, version=4)
         LOGGER.info("DHL Config Entry auf v4 (Absender-Allowlist) migriert")
+    if entry.version == 4:
+        data = dict(entry.data)
+        data.pop(CONF_RECIPIENT_POSTAL_CODE, None)
+        hass.config_entries.async_update_entry(entry, data=data, version=5)
+        _remove_legacy_party_entities(hass, entry)
+        LOGGER.info("DHL Config Entry auf v5 (nicht unterstützte Partei-Daten entfernt) migriert")
     return True

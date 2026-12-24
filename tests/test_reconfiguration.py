@@ -351,24 +351,15 @@ class TrackingNumberTests(unittest.TestCase):
         )
         self.assertEqual(config_flow._tracking_numbers(""), [])
 
-    def test_recipient_postal_code_is_normalized_preserved_and_cleared(self):
+    def test_legacy_postal_code_is_not_in_schema_or_saved_input(self):
+        fields = {field.key for field in config_flow._config_schema().fields}
         data = config_flow._data_from_input({
             const.CONF_API_KEY: "api-key",
-            const.CONF_RECIPIENT_POSTAL_CODE: " 12345 ",
+            const.CONF_RECIPIENT_POSTAL_CODE: "12345",
         })
-        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "12345")
 
-        data = config_flow._data_from_input(
-            {const.CONF_API_KEY: "api-key"},
-            {const.CONF_RECIPIENT_POSTAL_CODE: "12345"},
-        )
-        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "12345")
-
-        data = config_flow._data_from_input({
-            const.CONF_API_KEY: "api-key",
-            const.CONF_RECIPIENT_POSTAL_CODE: "",
-        }, {const.CONF_RECIPIENT_POSTAL_CODE: "12345"})
-        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "")
+        self.assertNotIn(const.CONF_RECIPIENT_POSTAL_CODE, fields)
+        self.assertNotIn(const.CONF_RECIPIENT_POSTAL_CODE, data)
 
     def test_options_input_preserves_secrets(self):
         current = {
@@ -688,24 +679,22 @@ class PasswordFieldTests(unittest.TestCase):
             )
 
 
-class RecipientPostalCodeFieldTests(unittest.TestCase):
-    def test_field_is_optional_and_preserves_saved_value(self):
-        new_fields = {
-            field.key: field
-            for field in config_flow._config_schema().fields
-        }
-        saved_fields = {
-            field.key: field
-            for field in config_flow._config_schema({
-                const.CONF_RECIPIENT_POSTAL_CODE: "12345",
-            }).fields
-        }
-
-        self.assertIsInstance(new_fields[const.CONF_RECIPIENT_POSTAL_CODE], Optional)
-        self.assertEqual(new_fields[const.CONF_RECIPIENT_POSTAL_CODE].default, "")
-        self.assertEqual(
-            saved_fields[const.CONF_RECIPIENT_POSTAL_CODE].default, "12345"
-        )
+class TranslationTests(unittest.TestCase):
+    def test_mailbox_labels_are_short_and_legacy_postal_code_field_is_removed(self):
+        for filename in ("strings.json", "translations/de.json", "translations/en.json"):
+            with self.subTest(filename=filename):
+                data = json.loads((ROOT / filename).read_text(encoding="utf-8"))
+                steps = (
+                    data["config"]["step"]["user"],
+                    data["options"]["step"]["init"],
+                )
+                for step in steps:
+                    self.assertNotIn(
+                        const.CONF_RECIPIENT_POSTAL_CODE, step["data"]
+                    )
+                    self.assertLessEqual(
+                        len(step["data"][const.CONF_IMAP_MAILBOX]), 20
+                    )
 
 
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -1105,8 +1094,6 @@ class EntityUniqueIdTests(unittest.TestCase):
         entities = [
             sensor.DHLStatusSensor(instance, "123", "entry-1"),
             sensor.DHLLastEventSensor(instance, "123", "entry-1"),
-            sensor.DHLSenderSensor(instance, "123", "entry-1"),
-            sensor.DHLReceiverSensor(instance, "123", "entry-1"),
             sensor.DHLDeliveryWindowSensor(instance, "123", "entry-1"),
             binary_sensor.DHLLiveTrackingSensor(instance, "123", "entry-1"),
             button.DHLDeleteButton(instance, "123", "entry-1"),
@@ -1116,8 +1103,6 @@ class EntityUniqueIdTests(unittest.TestCase):
             [
                 "entry-1_123_status",
                 "entry-1_123_last_event",
-                "entry-1_123_sender",
-                "entry-1_123_receiver",
                 "entry-1_123_delivery_window",
                 "entry-1_123_live",
                 "entry-1_123_delete",
@@ -1134,63 +1119,10 @@ class EntityUniqueIdTests(unittest.TestCase):
         )
 
 
-class PartySensorTests(unittest.IsolatedAsyncioTestCase):
-    def make_coordinator(self, details):
-        return types.SimpleNamespace(data={"123": {"details": details}})
-
-    def test_sender_and_receiver_show_names_and_addresses(self):
-        instance = self.make_coordinator({
-            "sender": {
-                "@type": "Company",
-                "name": "Alice Example",
-                "organizationName": "Example Shop",
-                "address": {
-                    "streetAddress": "Hauptstraße 1",
-                    "postalCode": "10115",
-                    "addressLocality": "Berlin",
-                    "countryCode": "DEU",
-                },
-            },
-            "receiver": {
-                "@type": "Person",
-                "givenName": "Max",
-                "familyName": "Mustermann",
-                "address": {"addressLocality": "Hamburg"},
-            },
-        })
-        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
-        receiver = sensor.DHLReceiverSensor(instance, "123", "entry-1")
-
-        self.assertEqual(sender.name, "DHL Absender 123")
-        self.assertEqual(sender.native_value, "Example Shop (Alice Example)")
-        self.assertEqual(sender.extra_state_attributes["street_address"], "Hauptstraße 1")
-        self.assertEqual(sender.extra_state_attributes["postal_code"], "10115")
-        self.assertEqual(sender.extra_state_attributes["city"], "Berlin")
-        self.assertEqual(receiver.name, "DHL Empfänger 123")
-        self.assertEqual(receiver.native_value, "Max Mustermann")
-        self.assertEqual(receiver.extra_state_attributes["city"], "Hamburg")
-
-    def test_shipper_and_consignee_are_fallbacks(self):
-        instance = self.make_coordinator({
-            "shipper": {"name": "Example Shop"},
-            "consignee": {"organizationName": "Empfänger GmbH"},
-        })
-        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
-        receiver = sensor.DHLReceiverSensor(instance, "123", "entry-1")
-
-        self.assertEqual(sender.native_value, "Example Shop")
-        self.assertEqual(receiver.native_value, "Empfänger GmbH")
-
-    def test_missing_party_data_is_unknown(self):
-        instance = self.make_coordinator({})
-        sender = sensor.DHLSenderSensor(instance, "123", "entry-1")
-
-        self.assertIsNone(sender.native_value)
-        self.assertEqual(sender.extra_state_attributes, {})
-
-    async def test_setup_adds_exactly_two_party_entities_per_shipment(self):
+class SensorSetupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shipment_setup_excludes_legacy_party_sensors(self):
         instance = types.SimpleNamespace(
-            data={"123": {"details": {}}},
+            data={"123": {}},
             imap_configured=False,
             async_add_listener=lambda listener: lambda: None,
         )
@@ -1204,21 +1136,14 @@ class PartySensorTests(unittest.IsolatedAsyncioTestCase):
 
         await sensor.async_setup_entry(hass, entry, added.extend)
 
-        self.assertEqual(len(added), 6)
         self.assertEqual(
-            sum(isinstance(entity, sensor.DHLSenderSensor) for entity in added),
-            1,
-        )
-        self.assertEqual(
-            sum(isinstance(entity, sensor.DHLReceiverSensor) for entity in added),
-            1,
-        )
-        self.assertEqual(
-            sum(
-                isinstance(entity, sensor.DHLDeliveryWindowSensor)
-                for entity in added
-            ),
-            1,
+            {entity.unique_id for entity in added},
+            {
+                "entry-1_last_api_poll",
+                "entry-1_123_status",
+                "entry-1_123_last_event",
+                "entry-1_123_delivery_window",
+            },
         )
 
 
@@ -1368,7 +1293,6 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 const.CONF_API_KEY: "api-key",
                 const.CONF_TRACKING_FILE: "/config/tracking.json",
                 const.CONF_TRACKING_NUMBERS: ["123"],
-                const.CONF_RECIPIENT_POSTAL_CODE: "12345",
                 const.CONF_ALLOWED_SENDERS: "@dhl.de",
                 const.CONF_IMAP_HOST: "imap.example.org",
                 const.CONF_IMAP_PORT: 993,
@@ -1385,15 +1309,12 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         unsubscribe = Mock()
         with patch.object(setup, "DHLTrackingDataUpdateCoordinator", FakeCoordinator), patch.object(
             setup, "DHLTrackingApi", return_value=object()
-        ) as api_constructor, patch.object(
-            setup, "async_get_clientsession", return_value=object()
-        ), patch.object(setup, "async_track_time_interval", return_value=unsubscribe) as track:
+        ), patch.object(setup, "async_get_clientsession", return_value=object()), patch.object(
+            setup, "async_track_time_interval", return_value=unsubscribe
+        ) as track:
             result = await setup.async_setup_entry(hass, entry)
 
         self.assertTrue(result)
-        self.assertEqual(
-            api_constructor.call_args.kwargs["recipient_postal_code"], "12345"
-        )
         instance = created[0]
         self.assertEqual(instance.scan_calls, 1)
         self.assertIs(instance.kwargs["entry"], entry)
@@ -1409,6 +1330,58 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(track.call_args.args[0], hass)
         self.assertEqual(track.call_args.args[2], timedelta(minutes=5))
         entry.async_on_unload.assert_called_once_with(unsubscribe)
+
+
+class MigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_v4_migration_removes_legacy_postal_code_and_party_entities(self):
+        entry = types.SimpleNamespace(
+            entry_id="entry-id",
+            version=4,
+            data={
+                const.CONF_API_KEY: "api-key",
+                const.CONF_RECIPIENT_POSTAL_CODE: "12345",
+            },
+        )
+        manager = types.SimpleNamespace(async_update_entry=Mock())
+        hass = types.SimpleNamespace(config_entries=manager)
+        registry = Mock()
+        entities = [
+            types.SimpleNamespace(
+                unique_id="entry-id_123_sender",
+                entity_id="sensor.old_sender",
+            ),
+            types.SimpleNamespace(
+                unique_id="entry-id_123_receiver",
+                entity_id="sensor.old_receiver",
+            ),
+            types.SimpleNamespace(
+                unique_id="entry-id_123_status",
+                entity_id="sensor.status",
+            ),
+            types.SimpleNamespace(
+                unique_id="entry-id_123_sender_extra",
+                entity_id="sensor.other",
+            ),
+        ]
+
+        with patch.object(setup.er, "async_get", return_value=registry), patch.object(
+            setup.er,
+            "async_entries_for_config_entry",
+            return_value=entities,
+        ):
+            result = await setup.async_migrate_entry(hass, entry)
+
+        self.assertTrue(result)
+        update = manager.async_update_entry.call_args.kwargs
+        self.assertEqual(update["version"], 5)
+        self.assertNotIn(const.CONF_RECIPIENT_POSTAL_CODE, update["data"])
+        self.assertEqual(
+            [call.args[0] for call in registry.async_remove.call_args_list],
+            ["sensor.old_sender", "sensor.old_receiver"],
+        )
+
+    def test_config_flow_version_matches_migration(self):
+        self.assertEqual(config_flow.DHLTrackingConfigFlow.VERSION, 5)
 
 
 class FakeResponse:
@@ -1484,30 +1457,7 @@ class ApiRateLimiterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
-    async def test_recipient_postal_code_is_sent(self):
-        limiter = types.SimpleNamespace(async_acquire=AsyncMock())
-        session = types.SimpleNamespace(
-            get=Mock(return_value=FakeResponse(200, payload={
-                "shipments": [{"id": "123", "details": {}}],
-            }))
-        )
-        client = real_api.DHLTrackingApi(
-            "key",
-            session,
-            rate_limiter=limiter,
-            recipient_postal_code=" 12345 ",
-        )
-
-        shipment = await client.async_track("123")
-
-        self.assertEqual(shipment["id"], "123")
-        self.assertEqual(session.get.call_args.kwargs["params"], {
-            "trackingNumber": "123",
-            "language": "de",
-            "recipientPostalCode": "12345",
-        })
-
-    async def test_recipient_postal_code_is_omitted_when_not_configured(self):
+    async def test_request_omits_legacy_postal_code(self):
         limiter = types.SimpleNamespace(async_acquire=AsyncMock())
         session = types.SimpleNamespace(
             get=Mock(return_value=FakeResponse(200, payload={

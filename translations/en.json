@@ -8,12 +8,11 @@
           "api_key": "DHL API key (Consumer Key)",
           "tracking_file": "Path to tracking file",
           "tracking_numbers": "Tracking numbers (comma-separated, optional)",
-          "recipient_postal_code": "Recipient postal code (optional; unlocks sender/recipient details)",
           "imap_host": "IMAP host (optional, e.g. imap.gmail.com)",
           "imap_port": "IMAP port",
           "imap_user": "IMAP user",
           "imap_pass": "IMAP password (app password)",
-          "imap_mailbox": "IMAP mailbox (full path, e.g. INBOX/Notifications/DHL)",
+          "imap_mailbox": "IMAP mailbox",
           "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
@@ -37,12 +36,11 @@
           "api_key": "New DHL API key (blank = unchanged)",
           "tracking_file": "Path to tracking file",
           "tracking_numbers": "Tracking numbers (comma-separated)",
-          "recipient_postal_code": "Recipient postal code (optional; unlocks sender/recipient details)",
           "imap_host": "IMAP host (blank = disable mailbox scan)",
           "imap_port": "IMAP port",
           "imap_user": "IMAP user",
           "imap_pass": "New IMAP password (blank = unchanged)",
-          "imap_mailbox": "IMAP mailbox (full path, e.g. INBOX/Notifications/DHL)",
+          "imap_mailbox": "IMAP mailbox",
           "mail_scan_interval": "Mail polling interval in minutes (1, 5, 15, 30 or 60)",
           "allowed_senders": "Allowed senders (comma-separated; @dhl.de = whole domain)"
         }
