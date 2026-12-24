@@ -26,14 +26,27 @@ async def async_setup_entry(
         coordinator,
         entry,
         async_add_entities,
-        lambda coordinator, number: [
-            DHLStatusSensor(coordinator, number, entry.entry_id),
-            DHLLastEventSensor(coordinator, number, entry.entry_id),
-            DHLSenderSensor(coordinator, number, entry.entry_id),
-            DHLReceiverSensor(coordinator, number, entry.entry_id),
-            DHLDeliveryWindowSensor(coordinator, number, entry.entry_id),
-        ],
+        lambda coordinator, number: _shipment_sensors(
+            coordinator, number, entry.entry_id
+        ),
     )
+
+
+def _shipment_sensors(coordinator, number, entry_id):
+    entities = [
+        DHLStatusSensor(coordinator, number, entry_id),
+        DHLLastEventSensor(coordinator, number, entry_id),
+        DHLDeliveryWindowSensor(coordinator, number, entry_id),
+    ]
+    details = (coordinator.data or {}).get(number, {}).get("details", {}) or {}
+    for role, sensor_class in (
+        ("sender", DHLSenderSensor),
+        ("receiver", DHLReceiverSensor),
+    ):
+        party = details.get(role) or {}
+        if party.get("name"):
+            entities.append(sensor_class(coordinator, number, entry_id))
+    return entities
 
 
 def _location_of(event: Dict[str, Any]) -> str:
@@ -132,19 +145,8 @@ class DHLParcelEntity(CoordinatorEntity):
         }
 
 
-def _party_name(party: Dict[str, Any]) -> str | None:
-    organization = party.get("organizationName")
-    person = party.get("name") or " ".join(
-        part for part in (party.get("givenName"), party.get("familyName")) if part
-    )
-    if organization and person and organization != person:
-        return f"{organization} ({person})"
-    return organization or person or None
-
-
 class DHLPartySensor(DHLParcelEntity, SensorEntity):
     _role = ""
-    _fallback_role = ""
     _label = ""
     _icon = ""
 
@@ -163,44 +165,28 @@ class DHLPartySensor(DHLParcelEntity, SensorEntity):
     @property
     def party_data(self):
         details = self.parcel_data.get("details", {}) or {}
-        return details.get(self._role) or details.get(self._fallback_role) or {}
+        return details.get(self._role) or {}
 
     @property
     def native_value(self):
-        return _party_name(self.party_data)
+        return self.party_data.get("name")
 
     @property
     def extra_state_attributes(self):
         party = self.party_data
         if not party:
             return {}
-        address = party.get("address", {}) or {}
-        return {
-            "type": party.get("@type"),
-            "name": party.get("name"),
-            "organization_name": party.get("organizationName"),
-            "given_name": party.get("givenName"),
-            "family_name": party.get("familyName"),
-            "street_address": address.get("streetAddress"),
-            "address_line": address.get("addressLine"),
-            "postal_code": address.get("postalCode"),
-            "city": address.get("addressLocality"),
-            "city_district": address.get("addressLocalityServicing"),
-            "region": address.get("addressRegion"),
-            "country_code": address.get("countryCode"),
-        }
+        return {"source": party.get("source")}
 
 
 class DHLSenderSensor(DHLPartySensor):
     _role = "sender"
-    _fallback_role = "shipper"
     _label = "Absender"
     _icon = "mdi:account-arrow-up"
 
 
 class DHLReceiverSensor(DHLPartySensor):
     _role = "receiver"
-    _fallback_role = "consignee"
     _label = "Empfänger"
     _icon = "mdi:account-arrow-down"
 

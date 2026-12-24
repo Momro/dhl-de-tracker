@@ -141,19 +141,15 @@ class DHLTrackingApi:
         api_key: str,
         session: aiohttp.ClientSession,
         rate_limiter: Optional[DHLTrackingApiRateLimiter] = None,
-        recipient_postal_code: Optional[str] = None,
     ):
         self._api_key = api_key
         self._session = session
         self._rate_limiter = rate_limiter or DHLTrackingApiRateLimiter()
-        self._recipient_postal_code = (recipient_postal_code or "").strip()
 
     async def async_track(self, tracking_number: str) -> Optional[Dict[str, Any]]:
         """Liefert den Shipment-Datensatz oder None, wenn die Nummer unbekannt ist."""
         headers = {"DHL-API-Key": self._api_key, "Accept": "application/json"}
         params = {"trackingNumber": tracking_number, "language": "de"}
-        if self._recipient_postal_code:
-            params["recipientPostalCode"] = self._recipient_postal_code
         try:
             await self._rate_limiter.async_acquire()
             async with self._session.get(

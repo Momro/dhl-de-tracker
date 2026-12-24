@@ -21,7 +21,7 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 ## Installation
 - `custom_components/dhl_tracking/` nach `/config/custom_components/` kopieren (z. B. per SMB), HA neu starten
 - HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking"
-- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern und Empfänger-PLZ, IMAP-Zugang (Host/Port/User/Pass/Postfach), Mail-Intervall + Pfad zur Tracking-Datei
+- Config Flow: DHL-API-Key, optional kommagetrennte Sendungsnummern, IMAP-Zugang (Host/Port/User/Pass/Postfach), Mail-Intervall + Pfad zur Tracking-Datei
 
 ## Mehrere Einträge / Postfächer
 - Pro Postfach einen eigenen Eintrag anlegen: Einstellungen → Geräte & Dienste → Integration hinzufügen → „DHL Tracking" (beliebig oft wiederholbar)
@@ -32,7 +32,6 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 ## Bestehenden Eintrag ändern
 - HA: Einstellungen → Geräte & Dienste → **DHL Tracking** → **Konfigurieren**
 - Sendungsnummern direkt kommagetrennt eintragen; der API-Key allein kann keine Account-Sendungen auflisten
-- Für Absender- und Empfängerdaten die **Empfänger-PLZ** eintragen; sie gilt für alle Sendungen dieses Eintrags und wird als `recipientPostalCode` an DHL übertragen. Bei Online-Retouren stattdessen die Absender-PLZ verwenden. Für andere Empfänger einen separaten Eintrag anlegen.
 - API-Key und IMAP-Passwort leer lassen, um die gespeicherten Werte zu behalten
 - IMAP-Host leeren, um den Mailbox-Scan zu deaktivieren
 - Mail-Polling auf 1, 5, 15, 30 oder 60 Minuten einstellen
@@ -47,8 +46,15 @@ Custom Integration `dhl_tracking` für Home Assistant: Sendungsverfolgung über 
 
 ## Sendungsnummern-Erkennung
 - Gelesen werden nur **ungelesene** Mails im konfigurierten Postfach; verarbeitete Mails werden als gelesen markiert.
-- Zuerst prüft die **Absender-Allowlist** die echte From-Adresse (Default `@dhl.de`). **Bei weitergeleiteten Mails:** Steht statt DHL deine eigene Adresse als Absender drin, trage diese zusätzlich ein (z. B. `@dhl.de, achimpfister@posteo.de`).
+- Zuerst prüft die **Absender-Allowlist** die echte From-Adresse (Default `@dhl.de`). **Bei weitergeleiteten Mails:** Steht statt DHL deine eigene Adresse als Absender drin, trage diese zusätzlich ein (z. B. `@dhl.de, user@example.org`).
 - Gesucht wird in Betreff und Text (**Plaintext und HTML**) nach Mustern: `piececode=…`/`wc=…` aus Tracking-Links, `Sendungsnummer(n): …`, `JD…`/`JJD…`; als Fallback lange Ziffernfolgen (10–20 Stellen).
+
+### Optionale Absender- und Empfängernamen aus Mails
+- Geeignete DHL-Versandbenachrichtigungen liefern Namen aus der Begrüßung (`Hallo …,`) und der Absenderphrase (`Ihre … Sendung ist unterwegs`). Andere Mail-Layouts werden ignoriert.
+- Die Zuordnung erfolgt nur, wenn dieselbe Mail genau eine eindeutige Sendungsnummer enthält. Mails mit mehreren Nummern liefern weiterhin Sendungsnummern, aber keine Parteien-Metadaten.
+- Lokal in der Tracking-JSON werden ausschließlich Name und Quelle `imap mailwatch` gespeichert. Volle Mails, Tracking-Links und Adressen werden von dieser Funktion nicht gespeichert.
+- Die Sensoren `DHL Absender <nr>` und `DHL Empfänger <nr>` werden nur bei vorhandenem Namen erzeugt, auch nach einem späteren Scan. Ohne Metadaten entsteht kein Parteien-Sensor.
+- Es gilt weiterhin: Nur ungelesene Mails werden verarbeitet. Für einen erneuten Versuch eine geeignete Mail als ungelesen markieren und die manuelle Mail-Prüfung starten.
 
 ## Datenfluss (alles in der Integration)
 ```
@@ -70,13 +76,12 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 ### Pro Sendungsnummer
 - Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
 - Sensor `DHL letzter Scan <nr>` — neuester Event (Timestamp, Beschreibung, Ort)
-- Sensor `DHL Absender <nr>` — Name des Absenders mit Adressattributen (`details.sender`, Fallback `details.shipper`)
-- Sensor `DHL Empfänger <nr>` — Name des Empfängers mit Adressattributen (`details.receiver`, Fallback `details.consignee`)
 - Sensor `DHL Lieferzeitfenster <nr>` — formatiertes Zeitfenster aus `estimatedDeliveryTimeFrame`, mit Rohwerten und Bemerkung als Attributen; ohne zusätzliche API-Aufrufe
+- Bedingte Sensoren `DHL Absender <nr>` und `DHL Empfänger <nr>` — Namen aus geeigneten Mails, mit `source: imap mailwatch`; nur bei vorhandenem Namen erzeugt
 - Binary Sensor `DHL in Zustellung <nr>` — AN während Zustellung
 - Button `Paket löschen <nr>` — entfernt die Nummer aus Konfiguration/Tracking-Datei sowie alle Entitäten und das Sendungsgerät
 
-Namen und Adressen erscheinen, sofern die DHL-API sie für den jeweiligen Dienst bereitstellt; andernfalls bleibt der Sensorwert unbekannt. Die Unified API unterdrückt diese Angaben aus Datenschutzgründen ohne korrekten `recipientPostalCode` (PLZ-Challenge). Mit der hinterlegten Empfänger-PLZ werden sie bei unterstützten Sendungen mitgeliefert.
+Die öffentliche Unified API liefert für Paket-DE keine Absender- oder Empfängernamen an Empfänger. Abweichende Angaben in der DHL-App stammen aus einem anderen Datenumfang und können über diese API nicht abgerufen werden. Die Business-API ist auf Sendungen des eigenen Geschäftskundenkontos beschränkt. Die optionalen Parteien-Sensoren oben verwenden ausschließlich geeignete Mail-Inhalte, keine zusätzlichen API-Daten.
 
 Zugestellte Sendungen bleiben sieben Tage mit dem finalen Status **„Zugestellt“** sichtbar und werden in dieser Zeit nicht erneut abgefragt. Danach werden sie automatisch ausgeblendet; **„Paket löschen“** entfernt sie sofort vollständig.
 

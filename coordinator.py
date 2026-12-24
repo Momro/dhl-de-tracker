@@ -31,7 +31,7 @@ from .api import (
     DHLTrackingRateLimitError,
 )
 from .delivery_window import delivery_window_active
-from .mailscan import fetch_new_numbers, merge_into_json
+from .mailscan import fetch_new_shipments, merge_into_json
 
 
 class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
@@ -142,13 +142,13 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
 
             self._last_mail_scan = now
             try:
-                numbers = await self.hass.async_add_executor_job(
-                    partial(fetch_new_numbers, self._imap_cfg, True, self._allowed_senders)
+                found = await self.hass.async_add_executor_job(
+                    partial(fetch_new_shipments, self._imap_cfg, True, self._allowed_senders)
                 ) or []
-                added = 0
-                if numbers:
-                    added = await self.hass.async_add_executor_job(
-                        partial(merge_into_json, self.tracking_file, numbers)
+                changed = 0
+                if found:
+                    changed = await self.hass.async_add_executor_job(
+                        partial(merge_into_json, self.tracking_file, found)
                     )
             except Exception as err:
                 self._last_mail_scan_success = False
@@ -161,18 +161,18 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             self._last_mail_scan_success = True
             self.async_update_listeners()
             LOGGER.info(
-                "Mailbox-Scan: %d Sendungsnummern gefunden, %d neu",
-                len(numbers),
-                added,
+                "Mailbox-Scan: %d Sendungsnummern gefunden, %d geändert",
+                len(found),
+                changed,
             )
-            return added
+            return changed
 
     async def async_scheduled_mail_poll(self, _now=None) -> None:
         if not self._mail_scan_enabled:
             return
         try:
-            added = await self.async_scan_mailbox(force=True)
-            if added:
+            changed = await self.async_scan_mailbox(force=True)
+            if changed:
                 await self.async_request_refresh()
         except Exception as err:
             LOGGER.warning("Geplanter Mailbox-Scan fehlgeschlagen: %s", err)
@@ -181,16 +181,27 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
         await self.async_scan_mailbox(force=True)
         await self.async_refresh()
 
-    def _read_tracking_numbers(self) -> List[str]:
-        numbers = list(self._tracking_numbers)
+    def _read_tracking_data(self) -> Dict[str, Any]:
         try:
             with open(self.tracking_file, encoding="utf-8") as f:
                 data = json.load(f)
-            numbers.extend(data.get("shipments", {}).keys())
+            if isinstance(data, dict):
+                return data
         except FileNotFoundError:
             self._ensure_tracking_file()
         except Exception as err:
             LOGGER.error("Tracking-Datei %s nicht lesbar: %s", self.tracking_file, err)
+        return {"shipments": {}}
+
+    def _read_tracking_numbers(
+        self, data: Optional[Dict[str, Any]] = None
+    ) -> List[str]:
+        if data is None:
+            data = self._read_tracking_data()
+        numbers = list(self._tracking_numbers)
+        shipments = data.get("shipments", {})
+        if isinstance(shipments, dict):
+            numbers.extend(shipments.keys())
         numbers = list(dict.fromkeys(numbers))
         deleted_numbers = getattr(self, "_deleted_numbers", None)
         if deleted_numbers is not None:
@@ -254,7 +265,8 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
 
     async def _async_update_data(self) -> Dict[str, Dict[str, Any]]:
         now = datetime.now(timezone.utc)
-        numbers = self._read_tracking_numbers()
+        tracking_data = self._read_tracking_data()
+        numbers = self._read_tracking_numbers(tracking_data)
         previous = self.data or {}
         kept: Dict[str, Dict[str, Any]] = {}
         numbers_to_fetch = []
@@ -300,6 +312,26 @@ class DHLTrackingDataUpdateCoordinator(DataUpdateCoordinator):
             else:
                 self._delivered_cleanup.pop(nr, None)
             kept[nr] = shipment
+
+        stored_shipments = tracking_data.get("shipments", {})
+        if isinstance(stored_shipments, dict):
+            for nr, shipment in kept.items():
+                stored = stored_shipments.get(nr)
+                if not isinstance(stored, dict):
+                    continue
+                for role in ("sender", "receiver"):
+                    party = stored.get(role)
+                    if not isinstance(party, dict) or not party.get("name"):
+                        continue
+                    details = shipment.setdefault("details", {})
+                    if not isinstance(details, dict):
+                        continue
+                    current = details.get(role)
+                    if not isinstance(current, dict) or not current.get("name"):
+                        details[role] = {
+                            "name": party["name"],
+                            "source": party.get("source", "imap mailwatch"),
+                        }
 
         self.update_interval = self._polling_interval(
             len(numbers_to_fetch), kept, now

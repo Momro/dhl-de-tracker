@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from email import policy
 from email.parser import BytesParser
 from email.utils import parseaddr
+from html import unescape
 
 log = logging.getLogger(__name__)
 
@@ -25,6 +26,11 @@ RE_SENDUNGSNUMMER = re.compile(
 )
 RE_DIGITS = re.compile(r"\b(\d{10,20})\b")
 RE_JD = re.compile(r"\b(JD\d{10,25}|JJD\d{10,25})\b", re.IGNORECASE)
+RE_MAIL_SENDER = re.compile(
+    r"\bIhre\s+(.{1,100}?)\s+Sendung\s+ist\s+unterwegs\b", re.IGNORECASE
+)
+RE_MAIL_RECIPIENT = re.compile(r"\bHallo\s+([^,]{1,100}?),", re.IGNORECASE)
+MAIL_METADATA_SOURCE = "imap mailwatch"
 
 DHL_SENDER_HINTS = ("dhl.de", "dhl.com", "deutschepost", "dhl paket", "packstation", "sendungsverfolgung")
 
@@ -45,6 +51,34 @@ def extract_tracking_numbers(subject: str, body: str) -> list:
             if num not in found:
                 found.append(num)
     return found
+
+
+def _mail_text(body: str) -> str:
+    text = re.sub(r"(?is)<(script|style)\b[^>]*>.*?</\1>", " ", body)
+    text = re.sub(r"(?s)<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", unescape(text)).strip()
+
+
+def _party_match(pattern: re.Pattern, text: str) -> str | None:
+    match = pattern.search(text)
+    if not match:
+        return None
+    value = re.sub(r"\s+", " ", match.group(1)).strip(" ,;:")
+    if not value or "@" in value:
+        return None
+    return value
+
+
+def extract_party_metadata(body: str) -> dict:
+    text = _mail_text(body)
+    metadata = {}
+    sender = _party_match(RE_MAIL_SENDER, text)
+    recipient = _party_match(RE_MAIL_RECIPIENT, text)
+    if sender:
+        metadata["sender"] = {"name": sender, "source": MAIL_METADATA_SOURCE}
+    if recipient:
+        metadata["receiver"] = {"name": recipient, "source": MAIL_METADATA_SOURCE}
+    return metadata
 
 
 def is_dhl_mail(from_addr: str, subject: str, allowed_senders: list | None = None) -> bool:
@@ -102,8 +136,8 @@ def _select_mailbox(mail: imaplib.IMAP4, mailbox: str) -> None:
     )
 
 
-def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list | None = None) -> list:
-    """Liest UNSEEN-Mails aus dem Postfach und liefert neue DHL-Sendungsnummern.
+def fetch_new_shipments(cfg: dict, mark_seen: bool = True, allowed_senders: list | None = None) -> list:
+    """Liest UNSEEN-Mails und liefert Nummern mit eindeutig zugeordneten Metadaten.
 
     cfg: {IMAP_HOST, IMAP_PORT, MAIL_USER, MAIL_PASS, MAILBOX}
     allowed_senders: Absender-Allowlist (siehe is_dhl_mail); None = alte Heuristik.
@@ -121,7 +155,7 @@ def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list |
             return []
         ids = data[0].split()
         log.info("UNSEEN mails: %d", len(ids))
-        numbers = []
+        shipments = []
         for mid in ids:
             typ, msg_data = mail.fetch(mid, "(RFC822)")
             if typ != "OK" or not msg_data or not msg_data[0]:
@@ -148,10 +182,14 @@ def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list |
             nums = extract_tracking_numbers(subject, body)
             if nums:
                 log.info("mail %s (%s): gefunden %s", mid.decode(), subject[:60], nums)
-                numbers.extend(nums)
+                metadata = extract_party_metadata(body) if len(nums) == 1 else {}
+                for number in nums:
+                    item = {"number": number}
+                    item.update(metadata)
+                    shipments.append(item)
             if mark_seen:
                 mail.store(mid, "+FLAGS", "\\Seen")
-        return numbers
+        return shipments
     finally:
         try:
             mail.logout()
@@ -159,8 +197,14 @@ def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list |
             pass
 
 
-def merge_into_json(out_file: str, numbers: list) -> int:
-    """Merged neue Nummern in die Tracking-Datei. Liefert Anzahl neuer Einträge."""
+def fetch_new_numbers(cfg: dict, mark_seen: bool = True, allowed_senders: list | None = None) -> list:
+    """Kompatibilitätswrapper, der nur die Sendungsnummern zurückgibt."""
+    shipments = fetch_new_shipments(cfg, mark_seen, allowed_senders)
+    return [item["number"] for item in shipments]
+
+
+def merge_into_json(out_file: str, shipments: list) -> int:
+    """Merged Nummern und Metadaten. Liefert die Anzahl geänderter Sendungen."""
     os.makedirs(os.path.dirname(out_file) or ".", exist_ok=True)
     data = {"updated": None, "shipments": {}}
     if os.path.exists(out_file):
@@ -170,15 +214,39 @@ def merge_into_json(out_file: str, numbers: list) -> int:
         except Exception:
             log.warning("OUT_FILE kaputt, starte neu: %s", out_file)
     now = datetime.now(timezone.utc).isoformat()
-    added = 0
-    for n in numbers:
-        if n not in data["shipments"]:
-            data["shipments"][n] = {"first_seen": now, "source": "imap mailwatch", "last_status": None}
-            added += 1
+    changes = set()
+    for item in shipments:
+        if isinstance(item, str):
+            number = item
+            metadata = {}
+        else:
+            number = str(item.get("number", ""))
+            metadata = item
+        if not number:
+            continue
+        is_new = number not in data["shipments"]
+        if is_new:
+            data["shipments"][number] = {
+                "first_seen": now,
+                "source": "imap mailwatch",
+                "last_status": None,
+            }
+        entry = data["shipments"][number]
+        changed = is_new
+        for role in ("sender", "receiver"):
+            value = metadata.get(role)
+            if not isinstance(value, dict) or not value.get("name"):
+                continue
+            party = {"name": value["name"], "source": MAIL_METADATA_SOURCE}
+            if entry.get(role) != party:
+                entry[role] = party
+                changed = True
+        if changed:
+            changes.add(number)
     data["updated"] = now
     tmp = out_file + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     os.replace(tmp, out_file)
-    log.info("geschrieben: %s (%d neu, %d gesamt)", out_file, added, len(data["shipments"]))
-    return added
+    log.info("geschrieben: %s (%d geändert, %d gesamt)", out_file, len(changes), len(data["shipments"]))
+    return len(changes)

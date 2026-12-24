@@ -21,7 +21,7 @@ Custom integration `dhl_tracking` for Home Assistant: shipment tracking via the 
 ## Installation
 - Copy `custom_components/dhl_tracking/` to `/config/custom_components/` (e.g. via SMB), restart HA
 - HA: Settings → Devices & Services → Add integration → "DHL Tracking"
-- Config flow: DHL API key, optional comma-separated tracking numbers and recipient postal code, IMAP access (host/port/user/pass/mailbox), mail interval + path to the tracking file
+- Config flow: DHL API key, optional comma-separated tracking numbers, IMAP access (host/port/user/pass/mailbox), mail interval + path to the tracking file
 
 ## Multiple entries / mailboxes
 - Create a separate entry per mailbox: Settings → Devices & Services → Add integration → "DHL Tracking" (repeatable any number of times)
@@ -32,7 +32,6 @@ Custom integration `dhl_tracking` for Home Assistant: shipment tracking via the 
 ## Changing an existing entry
 - HA: Settings → Devices & Services → **DHL Tracking** → **Configure**
 - Enter tracking numbers directly, comma-separated; the API key alone cannot list account shipments
-- To retrieve sender and recipient details, enter the **recipient postal code**; it applies to all shipments in this entry and is sent to DHL as `recipientPostalCode`. For online returns, use the sender postal code instead. Use a separate entry for other recipients.
 - Leave the API key and IMAP password blank to keep the stored values
 - Clear the IMAP host to disable the mailbox scan
 - Set mail polling to 1, 5, 15, 30 or 60 minutes
@@ -47,8 +46,15 @@ Custom integration `dhl_tracking` for Home Assistant: shipment tracking via the 
 
 ## Tracking number detection
 - Only **unread** mails in the configured mailbox are read; processed mails are marked as read.
-- The **sender allowlist** checks the actual From address first (default `@dhl.de`). **For forwarded mails:** if your own address appears as the sender instead of DHL, add it as well (e.g. `@dhl.de, achimpfister@posteo.de`).
+- The **sender allowlist** checks the actual From address first (default `@dhl.de`). **For forwarded mails:** if your own address appears as the sender instead of DHL, add it as well (e.g. `@dhl.de, user@example.org`).
 - Subject and body (**plaintext and HTML**) are searched for patterns: `piececode=…`/`wc=…` from tracking links, `Sendungsnummer(n): …`, `JD…`/`JJD…`; fallback: long digit sequences (10–20 digits).
+
+### Optional sender and recipient names from mails
+- Suitable DHL shipping notifications can provide names from the greeting (`Hallo …,`) and the sender phrase (`Ihre … Sendung ist unterwegs`). Other mail layouts are ignored.
+- Names are assigned only when the same mail yields exactly one unique tracking number. Mails with multiple numbers still add tracking numbers, but no party metadata.
+- Only the name and source `imap mailwatch` are stored in the local tracking JSON. This feature does not store complete mails, tracking links, or addresses.
+- Sensors `DHL Absender <nr>` and `DHL Empfänger <nr>` are created only when the corresponding name exists, including after a later scan. Without metadata, no party sensor is created.
+- The same unread-only behavior applies: already read mails are not scanned again. To retry extraction, mark a suitable mail as unread and use the manual mail check.
 
 ## Data flow (everything inside the integration)
 ```
@@ -70,13 +76,12 @@ DHL mail → IMAP mailbox → mailscan (configured interval, in HA) → /config/
 ### Per tracking number
 - Sensor `DHL Status <nr>` — German status text; attributes: statusCode, statusDetailed, events (top 10), product, weight, serviceUrl
 - Sensor `DHL letzter Scan <nr>` — latest event (timestamp, description, location)
-- Sensor `DHL Absender <nr>` — sender name with address attributes (`details.sender`, fallback `details.shipper`)
-- Sensor `DHL Empfänger <nr>` — recipient name with address attributes (`details.receiver`, fallback `details.consignee`)
 - Sensor `DHL Lieferzeitfenster <nr>` — formatted window from `estimatedDeliveryTimeFrame`, with raw values and remark as attributes; no additional API calls
+- Conditional sensors `DHL Absender <nr>` and `DHL Empfänger <nr>` — names extracted from suitable mails, with `source: imap mailwatch`; only created when a name exists
 - Binary sensor `DHL in Zustellung <nr>` — ON while out for delivery
 - Button `Paket löschen <nr>` — removes the number from configuration/tracking file as well as all entities and the shipment device
 
-Names and addresses appear when provided by the DHL API for the respective service; otherwise the sensor value remains unknown. For privacy reasons, the Unified API withholds these details unless the correct `recipientPostalCode` is supplied (postal code challenge). Configuring the recipient postal code includes them for supported shipments.
+The public Unified API does not provide sender or recipient names for Parcel DE shipments to recipients. Different details shown in the DHL app come from a different data scope and cannot be retrieved through this API. The business API is restricted to shipments belonging to the sender's own business customer account. The optional party sensors described above use suitable mail content only, not additional API data.
 
 Delivered shipments remain visible for seven days with the final status **“Zugestellt”** and are not fetched again during that period. Afterwards they are hidden automatically; **“Paket löschen”** removes them immediately and completely.
 
