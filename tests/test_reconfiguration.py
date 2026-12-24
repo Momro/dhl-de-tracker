@@ -689,7 +689,7 @@ class MailMetadataTests(unittest.TestCase):
 
     def test_extracts_party_metadata_from_plain_text(self):
         metadata = real_mailscan.extract_party_metadata(
-            "Hallo Erika Beispiel,\nIhre Musterfirma Sendung ist unterwegs"
+            "Hallo Erika Beispiel,\nIhre **Musterfirma** Sendung ist unterwegs"
         )
 
         self.assertEqual(metadata["sender"]["name"], "Musterfirma")
@@ -771,7 +771,7 @@ class MailMetadataTests(unittest.TestCase):
             item = {
                 "number": number,
                 "sender": {
-                    "name": "Beispiel Shop GmbH",
+                    "name": "**Beispiel Shop GmbH**",
                     "source": "imap mailwatch",
                     "extra": "discard",
                 },
@@ -1281,6 +1281,22 @@ class EntityUniqueIdTests(unittest.TestCase):
 
 
 class SensorSetupTests(unittest.IsolatedAsyncioTestCase):
+    def test_party_sensor_strips_asterisks_from_existing_metadata(self):
+        instance = types.SimpleNamespace(data={
+            "123": {
+                "details": {
+                    "sender": {
+                        "name": "**Beispiel Shop GmbH**",
+                        "source": "imap mailwatch",
+                    },
+                },
+            },
+        })
+
+        entity = sensor.DHLSenderSensor(instance, "123", "entry-1")
+
+        self.assertEqual(entity.native_value, "Beispiel Shop GmbH")
+
     async def test_shipment_setup_without_metadata_excludes_party_sensors(self):
         instance = types.SimpleNamespace(
             data={"123": {}},

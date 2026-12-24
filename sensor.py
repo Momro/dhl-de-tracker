@@ -169,7 +169,8 @@ class DHLPartySensor(DHLParcelEntity, SensorEntity):
 
     @property
     def native_value(self):
-        return self.party_data.get("name")
+        name = self.party_data.get("name")
+        return name.strip(" ,;:*") if isinstance(name, str) else name
 
     @property
     def extra_state_attributes(self):
