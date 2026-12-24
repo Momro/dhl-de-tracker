@@ -11,6 +11,7 @@ from .const import (
     CONF_API_KEY,
     CONF_TRACKING_FILE,
     CONF_TRACKING_NUMBERS,
+    CONF_RECIPIENT_POSTAL_CODE,
     DEFAULT_TRACKING_FILE,
     CONF_IMAP_HOST,
     CONF_IMAP_PORT,
@@ -67,6 +68,10 @@ def _config_schema(current: Optional[Dict[str, Any]] = None) -> vol.Schema:
             default=", ".join(existing.get(CONF_TRACKING_NUMBERS, [])),
         ): str,
         vol.Optional(
+            CONF_RECIPIENT_POSTAL_CODE,
+            default=existing.get(CONF_RECIPIENT_POSTAL_CODE, ""),
+        ): str,
+        vol.Optional(
             CONF_ALLOWED_SENDERS,
             default=existing.get(CONF_ALLOWED_SENDERS, DEFAULT_ALLOWED_SENDERS),
         ): str,
@@ -103,6 +108,10 @@ def _data_from_input(
         CONF_API_KEY: _text(user_input.get(CONF_API_KEY)) or _text(existing.get(CONF_API_KEY)),
         CONF_TRACKING_FILE: _text(user_input.get(CONF_TRACKING_FILE)) or DEFAULT_TRACKING_FILE,
         CONF_TRACKING_NUMBERS: _tracking_numbers(user_input.get(CONF_TRACKING_NUMBERS)),
+        CONF_RECIPIENT_POSTAL_CODE: _text(user_input.get(
+            CONF_RECIPIENT_POSTAL_CODE,
+            existing.get(CONF_RECIPIENT_POSTAL_CODE),
+        )),
         CONF_MAIL_SCAN_INTERVAL: _mail_scan_interval(user_input, existing),
         CONF_MAIL_SCAN_ENABLED: existing.get(
             CONF_MAIL_SCAN_ENABLED, DEFAULT_MAIL_SCAN_ENABLED

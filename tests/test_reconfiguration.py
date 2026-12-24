@@ -351,6 +351,25 @@ class TrackingNumberTests(unittest.TestCase):
         )
         self.assertEqual(config_flow._tracking_numbers(""), [])
 
+    def test_recipient_postal_code_is_normalized_preserved_and_cleared(self):
+        data = config_flow._data_from_input({
+            const.CONF_API_KEY: "api-key",
+            const.CONF_RECIPIENT_POSTAL_CODE: " 12345 ",
+        })
+        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "12345")
+
+        data = config_flow._data_from_input(
+            {const.CONF_API_KEY: "api-key"},
+            {const.CONF_RECIPIENT_POSTAL_CODE: "12345"},
+        )
+        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "12345")
+
+        data = config_flow._data_from_input({
+            const.CONF_API_KEY: "api-key",
+            const.CONF_RECIPIENT_POSTAL_CODE: "",
+        }, {const.CONF_RECIPIENT_POSTAL_CODE: "12345"})
+        self.assertEqual(data[const.CONF_RECIPIENT_POSTAL_CODE], "")
+
     def test_options_input_preserves_secrets(self):
         current = {
             const.CONF_API_KEY: "old-api-key",
@@ -667,6 +686,26 @@ class PasswordFieldTests(unittest.TestCase):
             self.assertEqual(
                 field.config.kwargs["type"], selector.TextSelectorType.PASSWORD
             )
+
+
+class RecipientPostalCodeFieldTests(unittest.TestCase):
+    def test_field_is_optional_and_preserves_saved_value(self):
+        new_fields = {
+            field.key: field
+            for field in config_flow._config_schema().fields
+        }
+        saved_fields = {
+            field.key: field
+            for field in config_flow._config_schema({
+                const.CONF_RECIPIENT_POSTAL_CODE: "12345",
+            }).fields
+        }
+
+        self.assertIsInstance(new_fields[const.CONF_RECIPIENT_POSTAL_CODE], Optional)
+        self.assertEqual(new_fields[const.CONF_RECIPIENT_POSTAL_CODE].default, "")
+        self.assertEqual(
+            saved_fields[const.CONF_RECIPIENT_POSTAL_CODE].default, "12345"
+        )
 
 
 class OptionsFlowTests(unittest.IsolatedAsyncioTestCase):
@@ -1329,6 +1368,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
                 const.CONF_API_KEY: "api-key",
                 const.CONF_TRACKING_FILE: "/config/tracking.json",
                 const.CONF_TRACKING_NUMBERS: ["123"],
+                const.CONF_RECIPIENT_POSTAL_CODE: "12345",
                 const.CONF_ALLOWED_SENDERS: "@dhl.de",
                 const.CONF_IMAP_HOST: "imap.example.org",
                 const.CONF_IMAP_PORT: 993,
@@ -1345,12 +1385,15 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         unsubscribe = Mock()
         with patch.object(setup, "DHLTrackingDataUpdateCoordinator", FakeCoordinator), patch.object(
             setup, "DHLTrackingApi", return_value=object()
-        ), patch.object(setup, "async_get_clientsession", return_value=object()), patch.object(
-            setup, "async_track_time_interval", return_value=unsubscribe
-        ) as track:
+        ) as api_constructor, patch.object(
+            setup, "async_get_clientsession", return_value=object()
+        ), patch.object(setup, "async_track_time_interval", return_value=unsubscribe) as track:
             result = await setup.async_setup_entry(hass, entry)
 
         self.assertTrue(result)
+        self.assertEqual(
+            api_constructor.call_args.kwargs["recipient_postal_code"], "12345"
+        )
         instance = created[0]
         self.assertEqual(instance.scan_calls, 1)
         self.assertIs(instance.kwargs["entry"], entry)
@@ -1441,6 +1484,47 @@ class ApiRateLimiterTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_recipient_postal_code_is_sent(self):
+        limiter = types.SimpleNamespace(async_acquire=AsyncMock())
+        session = types.SimpleNamespace(
+            get=Mock(return_value=FakeResponse(200, payload={
+                "shipments": [{"id": "123", "details": {}}],
+            }))
+        )
+        client = real_api.DHLTrackingApi(
+            "key",
+            session,
+            rate_limiter=limiter,
+            recipient_postal_code=" 12345 ",
+        )
+
+        shipment = await client.async_track("123")
+
+        self.assertEqual(shipment["id"], "123")
+        self.assertEqual(session.get.call_args.kwargs["params"], {
+            "trackingNumber": "123",
+            "language": "de",
+            "recipientPostalCode": "12345",
+        })
+
+    async def test_recipient_postal_code_is_omitted_when_not_configured(self):
+        limiter = types.SimpleNamespace(async_acquire=AsyncMock())
+        session = types.SimpleNamespace(
+            get=Mock(return_value=FakeResponse(200, payload={
+                "shipments": [{"id": "123", "details": {}}],
+            }))
+        )
+        client = real_api.DHLTrackingApi(
+            "key", session, rate_limiter=limiter
+        )
+
+        await client.async_track("123")
+
+        self.assertEqual(session.get.call_args.kwargs["params"], {
+            "trackingNumber": "123",
+            "language": "de",
+        })
+
     async def test_http_429_preserves_retry_after(self):
         limiter = types.SimpleNamespace(async_acquire=AsyncMock())
         session = types.SimpleNamespace(

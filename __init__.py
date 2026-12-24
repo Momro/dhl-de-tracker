@@ -14,6 +14,7 @@ from .const import (
     CONF_API_KEY,
     CONF_TRACKING_FILE,
     CONF_TRACKING_NUMBERS,
+    CONF_RECIPIENT_POSTAL_CODE,
     DEFAULT_TRACKING_FILE,
     CONF_IMAP_HOST,
     CONF_IMAP_PORT,
@@ -62,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         api_key,
         session,
         rate_limiter=_get_rate_limiter(hass, api_key),
+        recipient_postal_code=entry.data.get(CONF_RECIPIENT_POSTAL_CODE) or None,
     )
     imap_cfg = None
     if entry.data.get(CONF_IMAP_HOST):
