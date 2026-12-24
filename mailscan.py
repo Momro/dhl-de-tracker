@@ -59,11 +59,15 @@ def _mail_text(body: str) -> str:
     return re.sub(r"\s+", " ", unescape(text)).strip()
 
 
+def _clean_party_name(value: str) -> str:
+    return value.strip(" ,;:*")
+
+
 def _party_match(pattern: re.Pattern, text: str) -> str | None:
     match = pattern.search(text)
     if not match:
         return None
-    value = re.sub(r"\s+", " ", match.group(1)).strip(" ,;:")
+    value = _clean_party_name(re.sub(r"\s+", " ", match.group(1)))
     if not value or "@" in value:
         return None
     return value
@@ -235,9 +239,15 @@ def merge_into_json(out_file: str, shipments: list) -> int:
         changed = is_new
         for role in ("sender", "receiver"):
             value = metadata.get(role)
-            if not isinstance(value, dict) or not value.get("name"):
+            if not isinstance(value, dict):
                 continue
-            party = {"name": value["name"], "source": MAIL_METADATA_SOURCE}
+            name = value.get("name")
+            if not isinstance(name, str):
+                continue
+            name = _clean_party_name(name)
+            if not name:
+                continue
+            party = {"name": name, "source": MAIL_METADATA_SOURCE}
             if entry.get(role) != party:
                 entry[role] = party
                 changed = True
