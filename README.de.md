@@ -59,11 +59,12 @@ DHL-Mail → IMAP-Postfach → mailscan (konfiguriertes Intervall, in HA) → /c
 `tools/mailwatch.py` bleibt als Standalone-CLI für Dev/Tests (`--config` zeigt auf eine env-Datei).
 
 ## Entities
-- Button `Mails jetzt prüfen` (integration-weit, nur mit IMAP-Konfiguration)
-- Sensor `DHL Letzte API-Abfrage` — Zeitpunkt des letzten DHL-API-Pollings (UTC)
-- Binary Sensor `DHL API-Abfrage erfolgreich` — AN, wenn das letzte Polling geglückt ist
+- Button `Mails jetzt prüfen` (integration-weit, nur mit IMAP-Konfiguration) — manueller Abruf auch bei pausierter Automatik
+- Switch `DHL Automatischer Mailabruf` (nur mit IMAP-Konfiguration) — startet/stoppt den zeitgesteuerten Abruf; Einstellung bleibt erhalten
+- Sensor `DHL Letzte API-Abfrage` — Zeitpunkt des letzten tatsächlichen DHL-API-Pollings (UTC)
+- Binary Sensor `DHL API-Abfrage erfolgreich` — AN bei Erfolg, AUS bei Fehler, neutral im Leerlauf (`status: idle`)
 - Sensor `DHL Letzter Mailabruf` (nur mit IMAP-Konfiguration) — Zeitpunkt des letzten Mailabrufs (UTC)
-- Binary Sensor `DHL Mailabruf erfolgreich` (nur mit IMAP-Konfiguration) — AN, wenn der letzte Abruf geglückt ist
+- Binary Sensor `DHL Mailabruf erfolgreich` (nur mit IMAP-Konfiguration) — Ergebnis des letzten Abrufs; bei pausierter Automatik neutral (`status: disabled`)
 
 ### Pro Sendungsnummer
 - Sensor `DHL Status <nr>` — deutscher Statustext; Attribute: statusCode, statusDetailed, Events (Top 10), Produkt, Gewicht, serviceUrl
@@ -82,6 +83,7 @@ Zugestellte Sendungen bleiben sieben Tage mit dem finalen Status **„Zugestellt
 - Innerhalb eines aktiven Lieferzeitfensters beträgt das Intervall 10 Minuten, sonst während der Zustellung 30 Minuten und im Normalbetrieb 60 Minuten. Bei mehreren Sendungen wird es automatisch verlängert; das planmäßige Polling ist auf 200 Aufrufe/Tag pro Eintrag ausgelegt.
 - Anfragen an denselben API-Key haben mindestens 5 Sekunden Abstand. Zähler und letzter Request werden in Home Assistant gespeichert und von allen Einträgen mit demselben Key geteilt.
 - Das hinterlegte Limit von 250 Aufrufen pro UTC-Tag wird pro API-Key geteilt durchgesetzt. Bei HTTP 429 wird `Retry-After` berücksichtigt.
+- Sind keine Sendungen abzufragen, wird die API nicht aufgerufen. Die API-Anzeige wechselt dann in den neutralen Leerlauf, statt einen Fehler zu melden.
 - Live-Standort und restliche Zustellstopps sind nicht Teil der offiziellen Unified API und daher nicht enthalten.
 
 ## Hinweise

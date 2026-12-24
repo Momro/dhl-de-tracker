@@ -23,6 +23,8 @@ from .const import (
     DEFAULT_IMAP_PORT,
     DEFAULT_IMAP_MAILBOX,
     CONF_MAIL_SCAN_INTERVAL,
+    CONF_MAIL_SCAN_ENABLED,
+    DEFAULT_MAIL_SCAN_ENABLED,
     DEFAULT_MAIL_SCAN_INTERVAL,
     CONF_ALLOWED_SENDERS,
     DEFAULT_ALLOWED_SENDERS,
@@ -30,7 +32,12 @@ from .const import (
 )
 from .coordinator import DHLTrackingDataUpdateCoordinator
 
-PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
+PLATFORMS: list[Platform] = [
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.SWITCH,
+]
 
 
 def _get_rate_limiter(hass: HomeAssistant, api_key: str) -> DHLTrackingApiRateLimiter:
@@ -79,6 +86,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         allowed_senders=allowed,
         mail_scan_interval=entry.data.get(
             CONF_MAIL_SCAN_INTERVAL, DEFAULT_MAIL_SCAN_INTERVAL
+        ),
+        mail_scan_enabled=entry.data.get(
+            CONF_MAIL_SCAN_ENABLED, DEFAULT_MAIL_SCAN_ENABLED
         ),
         entry=entry,
     )

@@ -104,6 +104,10 @@ class ButtonEntity:
     pass
 
 
+class SwitchEntity:
+    pass
+
+
 class SensorEntity:
     pass
 
@@ -155,6 +159,8 @@ helpers.entity_registry = entity_registry
 components = types.ModuleType("homeassistant.components")
 button_component = types.ModuleType("homeassistant.components.button")
 button_component.ButtonEntity = ButtonEntity
+switch_component = types.ModuleType("homeassistant.components.switch")
+switch_component.SwitchEntity = SwitchEntity
 sensor_component = types.ModuleType("homeassistant.components.sensor")
 sensor_component.SensorEntity = SensorEntity
 sensor_component.SensorDeviceClass = SensorDeviceClass
@@ -165,6 +171,7 @@ ha_const.Platform = type("Platform", (), {
     "SENSOR": "sensor",
     "BINARY_SENSOR": "binary_sensor",
     "BUTTON": "button",
+    "SWITCH": "switch",
 })
 aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
 aiohttp_client.async_get_clientsession = Mock(return_value=object())
@@ -284,6 +291,7 @@ sys.modules.update({
     "homeassistant.helpers.update_coordinator": update_coordinator,
     "homeassistant.components": components,
     "homeassistant.components.button": button_component,
+    "homeassistant.components.switch": switch_component,
     "homeassistant.components.sensor": sensor_component,
     "homeassistant.components.binary_sensor": binary_sensor_component,
 })
@@ -318,6 +326,7 @@ delivery_window = importlib.import_module(f"{PACKAGE}.delivery_window")
 sensor = importlib.import_module(f"{PACKAGE}.sensor")
 binary_sensor = importlib.import_module(f"{PACKAGE}.binary_sensor")
 button = importlib.import_module(f"{PACKAGE}.button")
+switch_platform = importlib.import_module(f"{PACKAGE}.switch")
 real_api_spec = importlib.util.spec_from_file_location(
     f"{PACKAGE}.real_api", ROOT / "api.py"
 )
@@ -350,6 +359,7 @@ class TrackingNumberTests(unittest.TestCase):
             const.CONF_IMAP_USER: "user",
             const.CONF_IMAP_PASS: "old-password",
             const.CONF_IMAP_MAILBOX: "INBOX",
+            const.CONF_MAIL_SCAN_ENABLED: False,
         }
         data = config_flow._data_from_input({
             const.CONF_API_KEY: "",
@@ -365,6 +375,7 @@ class TrackingNumberTests(unittest.TestCase):
         self.assertEqual(data[const.CONF_API_KEY], "old-api-key")
         self.assertEqual(data[const.CONF_IMAP_PASS], "old-password")
         self.assertEqual(data[const.CONF_TRACKING_NUMBERS], ["123", "456"])
+        self.assertFalse(data[const.CONF_MAIL_SCAN_ENABLED])
 
     def test_empty_imap_host_removes_mailbox_configuration(self):
         current = {
@@ -400,6 +411,7 @@ class TrackingNumberTests(unittest.TestCase):
     def test_mail_scan_interval_defaults_and_validates(self):
         data = config_flow._data_from_input({const.CONF_API_KEY: "api-key"}, {})
         self.assertEqual(data[const.CONF_MAIL_SCAN_INTERVAL], 15)
+        self.assertTrue(data[const.CONF_MAIL_SCAN_ENABLED])
         data = config_flow._data_from_input({
             const.CONF_API_KEY: "api-key",
             const.CONF_MAIL_SCAN_INTERVAL: "5",
@@ -844,13 +856,17 @@ class PollingIntervalTests(unittest.TestCase):
 
 
 class MailPollingTests(unittest.IsolatedAsyncioTestCase):
-    def make_coordinator(self, interval=15):
+    def make_coordinator(self, interval=15, enabled=True, entry=None):
         hass = types.SimpleNamespace()
 
         async def run_job(func):
             return func()
 
         hass.async_add_executor_job = run_job
+        if entry is not None:
+            hass.config_entries = types.SimpleNamespace(
+                async_update_entry=Mock()
+            )
         api = types.SimpleNamespace(async_track_all=AsyncMock(return_value={}))
         return coordinator.DHLTrackingDataUpdateCoordinator(
             hass,
@@ -858,6 +874,8 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
             "/tmp/dhl-test-tracking.json",
             imap_cfg={"IMAP_HOST": "imap.example.org"},
             mail_scan_interval=interval,
+            mail_scan_enabled=enabled,
+            entry=entry,
         )
 
     async def test_force_scan_bypasses_interval(self):
@@ -904,6 +922,51 @@ class MailPollingTests(unittest.IsolatedAsyncioTestCase):
             await instance.async_scheduled_mail_poll()
         instance.async_request_refresh.assert_not_awaited()
 
+    async def test_scheduled_poll_skips_when_automatic_scan_is_disabled(self):
+        instance = self.make_coordinator(enabled=False)
+        instance.async_request_refresh = AsyncMock()
+
+        with patch.object(coordinator, "fetch_new_numbers") as fetch:
+            await instance.async_scheduled_mail_poll()
+
+        fetch.assert_not_called()
+        instance.async_request_refresh.assert_not_awaited()
+
+    async def test_regular_scan_skips_when_automatic_scan_is_disabled(self):
+        instance = self.make_coordinator(enabled=False)
+
+        with patch.object(coordinator, "fetch_new_numbers") as fetch:
+            added = await instance.async_scan_mailbox()
+
+        self.assertEqual(added, 0)
+        fetch.assert_not_called()
+
+    async def test_manual_poll_still_works_when_automatic_scan_is_disabled(self):
+        instance = self.make_coordinator(enabled=False)
+        instance.async_refresh = AsyncMock()
+
+        with patch.object(coordinator, "fetch_new_numbers", return_value=[]) as fetch:
+            await instance.async_manual_poll()
+
+        fetch.assert_called_once()
+        instance.async_refresh.assert_awaited_once_with()
+
+    async def test_mail_scan_switch_state_is_persisted(self):
+        entry = types.SimpleNamespace(
+            entry_id="entry-id",
+            data={const.CONF_MAIL_SCAN_ENABLED: True},
+        )
+        instance = self.make_coordinator(entry=entry)
+
+        await instance.async_set_mail_scan_enabled(False)
+
+        self.assertFalse(instance.mail_scan_enabled)
+        update = instance.hass.config_entries.async_update_entry
+        self.assertEqual(update.call_args.args[0], entry)
+        self.assertFalse(
+            update.call_args.kwargs["data"][const.CONF_MAIL_SCAN_ENABLED]
+        )
+
     async def test_manual_scan_error_is_visible(self):
         instance = self.make_coordinator()
         with patch.object(coordinator, "fetch_new_numbers", side_effect=OSError("offline")):
@@ -945,6 +1008,51 @@ class MailButtonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(entities), 1)
         self.assertIsInstance(entities[0], button.DHLMailPollButton)
         entry.async_on_unload.assert_called_once()
+
+
+class SwitchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_switch_toggles_automatic_mail_scan(self):
+        instance = types.SimpleNamespace(
+            mail_scan_enabled=True,
+            async_set_mail_scan_enabled=AsyncMock(),
+        )
+        entry = types.SimpleNamespace(
+            entry_id="entry-id", title="DHL Tracking"
+        )
+        entity = switch_platform.DHLMailScanSwitch(instance, entry)
+
+        self.assertEqual(entity.unique_id, "entry-id_mail_scan_enabled")
+        self.assertEqual(entity.name, "DHL Automatischer Mailabruf")
+        self.assertTrue(entity.is_on)
+        self.assertEqual(entity.icon, "mdi:email-sync")
+        self.assertEqual(
+            entity.device_info["identifiers"], {(const.DOMAIN, "entry-id")}
+        )
+
+        await entity.async_turn_off()
+        instance.async_set_mail_scan_enabled.assert_awaited_with(False)
+        instance.mail_scan_enabled = False
+        self.assertEqual(entity.icon, "mdi:email-off")
+
+        await entity.async_turn_on()
+        instance.async_set_mail_scan_enabled.assert_awaited_with(True)
+
+    async def test_switch_is_only_created_with_imap(self):
+        for imap_configured, expected in ((False, 0), (True, 1)):
+            instance = types.SimpleNamespace(imap_configured=imap_configured)
+            entry = types.SimpleNamespace(
+                entry_id="entry-id", title="DHL Tracking"
+            )
+            hass = types.SimpleNamespace(
+                data={const.DOMAIN: {"entry-id": instance}}
+            )
+            added = []
+
+            await switch_platform.async_setup_entry(hass, entry, added.extend)
+
+            self.assertEqual(len(added), expected)
+            if expected:
+                self.assertIsInstance(added[0], switch_platform.DHLMailScanSwitch)
 
 
 class EntityUniqueIdTests(unittest.TestCase):
@@ -1246,6 +1354,7 @@ class SetupTests(unittest.IsolatedAsyncioTestCase):
         instance = created[0]
         self.assertEqual(instance.scan_calls, 1)
         self.assertIs(instance.kwargs["entry"], entry)
+        self.assertTrue(instance.kwargs["mail_scan_enabled"])
         self.assertEqual(instance.kwargs["mail_scan_interval"], 5)
         self.assertEqual(instance.kwargs["imap_cfg"], {
             "IMAP_HOST": "imap.example.org",
@@ -1384,20 +1493,48 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_api_poll_success_is_tracked(self):
         with tempfile.TemporaryDirectory() as tmpdir:
-            coord = self.make_coordinator(tmpdir)
+            coord = self.make_coordinator(tmpdir, numbers=["123"])
             self.assertIsNone(coord.last_api_poll)
             self.assertIsNone(coord.last_api_poll_success)
             await coord._async_update_data()
             self.assertIsNotNone(coord.last_api_poll)
             self.assertIsNotNone(coord.last_api_poll.tzinfo)
             self.assertTrue(coord.last_api_poll_success)
+            self.assertFalse(coord.api_poll_idle)
+
+    async def test_empty_queue_skips_api_and_reports_idle(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_api = types.SimpleNamespace(
+                async_track_all=AsyncMock(return_value={})
+            )
+            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            previous_poll = datetime.now(timezone.utc) - timedelta(minutes=17)
+            coord._last_api_poll = previous_poll
+            coord._last_api_poll_success = False
+
+            result = await coord._async_update_data()
+
+            self.assertEqual(result, {})
+            fake_api.async_track_all.assert_not_awaited()
+            self.assertEqual(coord.last_api_poll, previous_poll)
+            self.assertFalse(coord.last_api_poll_success)
+            self.assertTrue(coord.api_poll_idle)
+            entry = types.SimpleNamespace(
+                entry_id="entry-id", title="DHL Tracking"
+            )
+            status = binary_sensor.DHLApiPollStatusSensor(coord, entry)
+            self.assertIsNone(status.is_on)
+            self.assertEqual(status.icon, "mdi:sleep")
+            self.assertEqual(status.extra_state_attributes, {"status": "idle"})
 
     async def test_api_poll_failure_is_tracked(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             fake_api = types.SimpleNamespace(
                 async_track_all=AsyncMock(side_effect=Exception("boom"))
             )
-            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            coord = self.make_coordinator(
+                tmpdir, fake_api=fake_api, numbers=["123"]
+            )
             with self.assertRaises(update_coordinator.UpdateFailed):
                 await coord._async_update_data()
             self.assertIsNotNone(coord.last_api_poll)
@@ -1408,7 +1545,9 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             fake_api = types.SimpleNamespace(
                 async_track_all=AsyncMock(side_effect=api.DHLTrackingAuthError("401"))
             )
-            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            coord = self.make_coordinator(
+                tmpdir, fake_api=fake_api, numbers=["123"]
+            )
             with self.assertRaises(update_coordinator.UpdateFailed):
                 await coord._async_update_data()
             self.assertFalse(coord.last_api_poll_success)
@@ -1422,7 +1561,9 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
                     )
                 )
             )
-            coord = self.make_coordinator(tmpdir, fake_api=fake_api)
+            coord = self.make_coordinator(
+                tmpdir, fake_api=fake_api, numbers=["123"]
+            )
 
             with self.assertRaises(update_coordinator.UpdateFailed):
                 await coord._async_update_data()
@@ -1515,13 +1656,8 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             second = await coord._async_update_data()
 
             self.assertEqual(second, first)
-            self.assertEqual(fake_api.async_track_all.await_count, 2)
-            self.assertEqual(
-                fake_api.async_track_all.call_args_list[0].args[0], ["123"]
-            )
-            self.assertEqual(
-                fake_api.async_track_all.call_args_list[1].args[0], []
-            )
+            fake_api.async_track_all.assert_awaited_once_with(["123"])
+            self.assertTrue(coord.api_poll_idle)
 
     async def test_delivered_shipment_expires_without_new_fetch(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1542,7 +1678,8 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             result = await coord._async_update_data()
 
             self.assertEqual(result, {})
-            fake_api.async_track_all.assert_awaited_once_with([])
+            fake_api.async_track_all.assert_not_awaited()
+            self.assertTrue(coord.api_poll_idle)
 
     async def test_mail_scan_success_is_tracked_and_notifies_listeners(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1578,6 +1715,26 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             ):
                 self.assertEqual(await coord.async_scan_mailbox(), 0)
             self.assertFalse(coord.last_mail_scan_success)
+
+    def test_disabled_mail_scan_has_neutral_status(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            coord = self.make_coordinator(
+                tmpdir, imap_cfg={"IMAP_HOST": "imap.example.org"}
+            )
+            coord._mail_scan_enabled = False
+            coord._last_mail_scan_success = True
+            entry = types.SimpleNamespace(
+                entry_id="entry-id", title="DHL Tracking"
+            )
+            status = binary_sensor.DHLMailScanStatusSensor(coord, entry)
+
+            self.assertIsNone(status.is_on)
+            self.assertEqual(status.icon, "mdi:email-off")
+            self.assertEqual(status.extra_state_attributes, {
+                "automatic_enabled": False,
+                "status": "disabled",
+                "last_success": True,
+            })
 
     def test_delivered_status_uses_final_text(self):
         instance = types.SimpleNamespace(data={
@@ -1620,6 +1777,7 @@ class StatusEntityTests(unittest.IsolatedAsyncioTestCase):
             coord._last_api_poll_success = True
             coord._last_mail_scan = datetime.now(timezone.utc)
             coord._last_mail_scan_success = False
+            coord._api_poll_idle = False
             self.assertEqual(last_poll.native_value, coord.last_api_poll)
             self.assertEqual(last_mail.native_value, coord.last_mail_scan)
             self.assertTrue(poll_ok.is_on)
