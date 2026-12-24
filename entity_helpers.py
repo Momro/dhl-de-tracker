@@ -2,22 +2,26 @@ from homeassistant.core import callback
 
 
 def track_shipment_entities(coordinator, entry, async_add_entities, entity_factory):
-    known_numbers = set()
+    known_entities = set()
 
     @callback
     def _async_add_new_entities():
         data = coordinator.data or {}
-        known_numbers.difference_update(
-            getattr(coordinator, "deleted_numbers", set())
+        deleted_numbers = getattr(coordinator, "deleted_numbers", set())
+        known_entities.difference_update(
+            key for key in list(known_entities) if key[0] in deleted_numbers
         )
-        new_numbers = sorted(set(data) - known_numbers)
-        if not new_numbers:
-            return
-        known_numbers.update(new_numbers)
         entities = []
-        for number in new_numbers:
-            entities.extend(entity_factory(coordinator, number))
-        async_add_entities(entities)
+        for number in sorted(data):
+            for entity in entity_factory(coordinator, number):
+                unique_id = entity if isinstance(entity, str) else entity.unique_id
+                key = (number, unique_id)
+                if key in known_entities:
+                    continue
+                known_entities.add(key)
+                entities.append(entity)
+        if entities:
+            async_add_entities(entities)
 
     _async_add_new_entities()
     entry.async_on_unload(coordinator.async_add_listener(_async_add_new_entities))

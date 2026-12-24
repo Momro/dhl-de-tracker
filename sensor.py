@@ -26,12 +26,27 @@ async def async_setup_entry(
         coordinator,
         entry,
         async_add_entities,
-        lambda coordinator, number: [
-            DHLStatusSensor(coordinator, number, entry.entry_id),
-            DHLLastEventSensor(coordinator, number, entry.entry_id),
-            DHLDeliveryWindowSensor(coordinator, number, entry.entry_id),
-        ],
+        lambda coordinator, number: _shipment_sensors(
+            coordinator, number, entry.entry_id
+        ),
     )
+
+
+def _shipment_sensors(coordinator, number, entry_id):
+    entities = [
+        DHLStatusSensor(coordinator, number, entry_id),
+        DHLLastEventSensor(coordinator, number, entry_id),
+        DHLDeliveryWindowSensor(coordinator, number, entry_id),
+    ]
+    details = (coordinator.data or {}).get(number, {}).get("details", {}) or {}
+    for role, sensor_class in (
+        ("sender", DHLSenderSensor),
+        ("receiver", DHLReceiverSensor),
+    ):
+        party = details.get(role) or {}
+        if party.get("name"):
+            entities.append(sensor_class(coordinator, number, entry_id))
+    return entities
 
 
 def _location_of(event: Dict[str, Any]) -> str:
@@ -128,6 +143,52 @@ class DHLParcelEntity(CoordinatorEntity):
             "manufacturer": "DHL",
             "model": self.parcel_data.get("service") or "Sendung",
         }
+
+
+class DHLPartySensor(DHLParcelEntity, SensorEntity):
+    _role = ""
+    _label = ""
+    _icon = ""
+
+    @property
+    def unique_id(self):
+        return f"{self._entry_id}_{self.shipment_number}_{self._role}"
+
+    @property
+    def name(self):
+        return f"DHL {self._label} {self.shipment_number}"
+
+    @property
+    def icon(self):
+        return self._icon
+
+    @property
+    def party_data(self):
+        details = self.parcel_data.get("details", {}) or {}
+        return details.get(self._role) or {}
+
+    @property
+    def native_value(self):
+        return self.party_data.get("name")
+
+    @property
+    def extra_state_attributes(self):
+        party = self.party_data
+        if not party:
+            return {}
+        return {"source": party.get("source")}
+
+
+class DHLSenderSensor(DHLPartySensor):
+    _role = "sender"
+    _label = "Absender"
+    _icon = "mdi:account-arrow-up"
+
+
+class DHLReceiverSensor(DHLPartySensor):
+    _role = "receiver"
+    _label = "Empfänger"
+    _icon = "mdi:account-arrow-down"
 
 
 class DHLDeliveryWindowSensor(DHLParcelEntity, SensorEntity):
