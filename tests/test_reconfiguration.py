@@ -1453,6 +1453,12 @@ class DeliveryWindowTests(unittest.TestCase):
         self.assertIsNone(missing.native_value)
         self.assertEqual(missing.extra_state_attributes, {})
 
+    def test_delivered_window_shows_delivered_instead_of_unknown(self):
+        entity = self.make_sensor({"status": {"statusCode": "delivered"}})
+
+        self.assertEqual(entity.native_value, "Zugestellt")
+        self.assertEqual(entity.extra_state_attributes, {})
+
 
 class EntityHelperTests(unittest.TestCase):
     def test_new_shipments_add_entities_only_once(self):
